@@ -25,7 +25,7 @@ wx_channels_download 本机版（Intel Mac）
 运行期间请保持终端窗口打开。
 使用结束后，在终端窗口按 Control+C，程序会关闭代理并退出。
 
-三、Shadowrocket 用户
+三、正在使用 Shadowrocket
 
 普通版会设置 macOS 系统代理，不能与正在运行的 Shadowrocket 同时使用。
 即使证书已经安装，运行普通版期间重新开启 Shadowrocket 仍可能产生代理冲突。
@@ -36,9 +36,6 @@ wx_channels_download 本机版（Intel Mac）
 2. 双击“启动.command”并完成下载。
 3. 在终端窗口按 Control+C 退出本程序。
 4. 重新开启 Shadowrocket。
-
-熟悉代理转发的用户也可以下载“Shadowrocket 共存版”。共存版不会修改
-系统代理，需要自行把目标流量转发至 127.0.0.1:2023。
 
 四、证书和隐私
 
