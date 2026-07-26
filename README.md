@@ -13,7 +13,7 @@ https://sph.litao.workers.dev/
 
 ## 使用说明
 
-下载[构建包](https://github.com/ltaoo/wx_channels_download/releases)，**以管理员身份运行**，首次打开会自动安装证书，然后启动服务。
+下载[本 fork 的构建包](https://github.com/marie6789040106650/wx_channels_download/releases)。首次打开会为本机生成独立证书、安装到当前用户证书库，然后启动服务。
 
 当终端提示「代理服务启动成功」就说明可以使用了。
 

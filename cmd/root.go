@@ -81,7 +81,11 @@ var root_cmd = &cobra.Command{
 			}
 			os.Exit(0)
 		}
-		CertFiles = config.LoadCertFiles()
+		var certErr error
+		CertFiles, certErr = config.LoadCertFiles()
+		if certErr != nil {
+			return fmt.Errorf("准备本机证书失败: %w", certErr)
+		}
 		return nil
 	},
 	PreRun: func(cmd *cobra.Command, args []string) {
@@ -123,7 +127,7 @@ func root_command(cfg *config.Config) {
 	defer stop()
 
 	fmt.Printf("\nv%v\n", cfg.Version)
-	fmt.Printf("问题反馈 https://github.com/ltaoo/wx_channels_download/issues\n\n")
+	fmt.Printf("问题反馈 https://github.com/marie6789040106650/wx_channels_download/issues\n\n")
 
 	zerolog.SetGlobalLevel(zerolog.InfoLevel)
 	zerolog.TimeFieldFormat = time.RFC3339Nano

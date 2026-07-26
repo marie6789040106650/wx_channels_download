@@ -320,6 +320,18 @@ func installCertificate(cert []byte) error {
 	return nil
 }
 
+func isCertificateInstalled(certData []byte) (bool, error) {
+	cert, err := parseCertificate(certData)
+	if err != nil {
+		return false, err
+	}
+	return CheckHasCertificate(cert.Subject.CommonName)
+}
+
+func removeStaleCertificates(name string, keepCertData []byte) error {
+	return nil
+}
+
 func uninstallCertificate(name string) error {
 	store, err := detectLinuxCertStore()
 	if err != nil {

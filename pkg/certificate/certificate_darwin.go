@@ -3,6 +3,10 @@
 package certificate
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +14,18 @@ import (
 	"regexp"
 	"strings"
 )
+
+func userKeychain() (string, error) {
+	output, err := exec.Command("security", "default-keychain", "-d", "user").Output()
+	if err != nil {
+		return "", fmt.Errorf("读取用户钥匙串失败: %w", err)
+	}
+	path := strings.Trim(strings.TrimSpace(string(output)), `"`)
+	if path == "" {
+		return "", errors.New("没有找到用户默认钥匙串")
+	}
+	return path, nil
+}
 
 func fetchCertificates() ([]Certificate, error) {
 	cmd := exec.Command("security", "find-certificate", "-a")
@@ -54,7 +70,7 @@ func fetchCertificates() ([]Certificate, error) {
 }
 
 func installCertificate(cert_data []byte) error {
-	cert_file, err := os.CreateTemp("", "SunnyRoot.cer")
+	cert_file, err := os.CreateTemp("", "wx-channels-local-ca-*.cer")
 	if err != nil {
 		return errors.New(fmt.Sprintf("没有创建证书的权限，%v\n", err.Error()))
 	}
@@ -65,8 +81,11 @@ func installCertificate(cert_data []byte) error {
 	if err := cert_file.Close(); err != nil {
 		return errors.New(fmt.Sprintf("生成证书失败，%v\n", err.Error()))
 	}
-	cmd := fmt.Sprintf("security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain '%s'", cert_file.Name())
-	ps := exec.Command("bash", "-c", cmd)
+	keychain, err := userKeychain()
+	if err != nil {
+		return err
+	}
+	ps := exec.Command("security", "add-trusted-cert", "-r", "trustRoot", "-k", keychain, cert_file.Name())
 	output, err2 := ps.CombinedOutput()
 	if err2 != nil {
 		return errors.New(fmt.Sprintf("安装证书时发生错误，%v\n", string(output)))
@@ -74,23 +93,80 @@ func installCertificate(cert_data []byte) error {
 	return nil
 }
 
-func uninstallCertificate(certificate_name string) error {
-	certificates, err := fetchCertificates()
+func isCertificateInstalled(certData []byte) (bool, error) {
+	target, err := parseCertificate(certData)
+	if err != nil {
+		return false, err
+	}
+	keychain, err := userKeychain()
+	if err != nil {
+		return false, err
+	}
+	output, err := exec.Command(
+		"security", "find-certificate", "-a", "-c", target.Subject.CommonName,
+		"-p", keychain,
+	).Output()
+	if err != nil {
+		if _, ok := err.(*exec.ExitError); ok {
+			return false, nil
+		}
+		return false, err
+	}
+	for rest := output; len(rest) > 0; {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		rest = next
+		if block.Type == "CERTIFICATE" && bytes.Equal(block.Bytes, target.Raw) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func removeStaleCertificates(name string, keepCertData []byte) error {
+	keep, err := parseCertificate(keepCertData)
 	if err != nil {
 		return err
 	}
-	var matched *Certificate
-	for _, cert := range certificates {
-		if cert.Subject.CN == certificate_name {
-			matched = &cert
+	keychain, err := userKeychain()
+	if err != nil {
+		return err
+	}
+	output, err := exec.Command("security", "find-certificate", "-a", "-c", name, "-p", keychain).Output()
+	if err != nil {
+		if _, ok := err.(*exec.ExitError); ok {
+			return nil
+		}
+		return err
+	}
+	for rest := output; len(rest) > 0; {
+		block, next := pem.Decode(rest)
+		if block == nil {
 			break
 		}
+		rest = next
+		if block.Type != "CERTIFICATE" || bytes.Equal(block.Bytes, keep.Raw) {
+			continue
+		}
+		sum := sha256.Sum256(block.Bytes)
+		hash := strings.ToUpper(hex.EncodeToString(sum[:]))
+		if deleteOutput, deleteErr := exec.Command(
+			"security", "delete-certificate", "-t", "-Z", hash, keychain,
+		).CombinedOutput(); deleteErr != nil {
+			return fmt.Errorf("删除过期证书失败: %s", strings.TrimSpace(string(deleteOutput)))
+		}
 	}
-	if matched == nil {
-		return errors.New("没有找到匹配的根证书")
+	return nil
+}
+
+func uninstallCertificate(certificate_name string) error {
+	keychain, err := userKeychain()
+	if err != nil {
+		return err
 	}
-	cmd := fmt.Sprintf("security delete-certificate -c '%s'", certificate_name)
-	ps := exec.Command("bash", "-c", cmd)
+	ps := exec.Command("security", "delete-certificate", "-t", "-c", certificate_name, keychain)
 	output, err2 := ps.CombinedOutput()
 	if err2 != nil {
 		return errors.New(fmt.Sprintf("删除证书时发生错误，%v\n", string(output)))

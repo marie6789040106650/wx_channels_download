@@ -4,7 +4,7 @@ title: Releases
 
 # Releases
 
-最新发布页：<https://github.com/ltaoo/wx_channels_download/releases>
+最新发布页：<https://github.com/marie6789040106650/wx_channels_download/releases>
 
 ## v251122
 

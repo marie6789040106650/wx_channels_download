@@ -1,14 +1,13 @@
 package config
 
 import (
-	"bytes"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 
@@ -156,9 +155,33 @@ func (c *Config) LoadConfig() error {
 	Register(ConfigItem{
 		Key:         "cert.name",
 		Type:        ConfigTypeString,
-		Default:     "Echo",
-		Description: "自定义证书名称",
+		Default:     "wx_channels_download Local CA",
+		Description: "本机根证书名称",
 		Title:       "证书名称",
+		Group:       "Proxy",
+	})
+	Register(ConfigItem{
+		Key:         "cert.directory",
+		Type:        ConfigTypeString,
+		Default:     "",
+		Description: "本机根证书保存目录，留空时使用当前用户配置目录",
+		Title:       "证书目录",
+		Group:       "Proxy",
+	})
+	Register(ConfigItem{
+		Key:         "cert.validityDays",
+		Type:        ConfigTypeInt,
+		Default:     397,
+		Description: "新根证书有效天数",
+		Title:       "证书有效期",
+		Group:       "Proxy",
+	})
+	Register(ConfigItem{
+		Key:         "cert.renewBeforeDays",
+		Type:        ConfigTypeInt,
+		Default:     30,
+		Description: "到期前自动续期天数",
+		Title:       "证书续期窗口",
 		Group:       "Proxy",
 	})
 	Register(ConfigItem{
@@ -603,73 +626,48 @@ func EnsureDirIfMissing(path string) error {
 	return err
 }
 
-func LoadCertFiles() *certificate.CertFileAndKeyFile {
-	cert := certificate.DefaultCertFiles
-	var dirs []string
-	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, filepath.Join(home, ".mitmproxy"))
-	}
-	if runtime.GOOS == "windows" {
-		if appdata := os.Getenv("APPDATA"); appdata != "" {
-			dirs = append(dirs, filepath.Join(appdata, "mitmproxy"))
-		}
-	}
-	for _, dir := range dirs {
-		cert_path := filepath.Join(dir, "mitmproxy-ca-cert.pem")
-		key_path := filepath.Join(dir, "mitmproxy-ca.pem")
-		if cert_bytes, err1 := os.ReadFile(cert_path); err1 == nil {
-			if key_bytes, err2 := os.ReadFile(key_path); err2 == nil {
-				return &certificate.CertFileAndKeyFile{
-					Name:       "mitmproxy",
-					Cert:       cert_bytes,
-					PrivateKey: key_bytes,
-				}
-			}
-		}
-		if key_bytes, err := os.ReadFile(key_path); err == nil {
-			rest := key_bytes
-			var certBlocks [][]byte
-			var keyBlock []byte
-			for {
-				block, rem := pem.Decode(rest)
-				if block == nil {
-					break
-				}
-				rest = rem
-				if block.Type == "CERTIFICATE" {
-					enc := pem.EncodeToMemory(block)
-					if enc != nil {
-						certBlocks = append(certBlocks, enc)
-					}
-				} else if strings.Contains(block.Type, "PRIVATE KEY") {
-					enc := pem.EncodeToMemory(block)
-					if enc != nil {
-						keyBlock = enc
-					}
-				}
-			}
-			if len(certBlocks) > 0 && len(keyBlock) > 0 {
-				return &certificate.CertFileAndKeyFile{
-					Name:       "mitmproxy",
-					Cert:       bytes.Join(certBlocks, []byte("")),
-					PrivateKey: keyBlock,
-				}
-			}
-		}
-	}
+func LoadCertFiles() (*certificate.CertFileAndKeyFile, error) {
 	cert_filepath := viper.GetString("cert.file")
 	certkey_filepath := viper.GetString("cert.key")
-	if cert_filepath != "" && certkey_filepath != "" {
-		if cert_bytes, err := os.ReadFile(cert_filepath); err == nil {
-			if certkey_bytes, err2 := os.ReadFile(certkey_filepath); err2 == nil {
-				certname := viper.GetString("cert.name")
-				cert = &certificate.CertFileAndKeyFile{
-					Name:       certname,
-					Cert:       cert_bytes,
-					PrivateKey: certkey_bytes,
-				}
-			}
-		}
+	certname := viper.GetString("cert.name")
+	if certname == "" {
+		certname = "wx_channels_download Local CA"
 	}
-	return cert
+	if cert_filepath != "" || certkey_filepath != "" {
+		if cert_filepath == "" || certkey_filepath == "" {
+			return nil, errors.New("cert.file 和 cert.key 必须同时配置")
+		}
+		certBytes, err := os.ReadFile(cert_filepath)
+		if err != nil {
+			return nil, fmt.Errorf("读取自定义证书失败: %w", err)
+		}
+		keyBytes, err := os.ReadFile(certkey_filepath)
+		if err != nil {
+			return nil, fmt.Errorf("读取自定义证书私钥失败: %w", err)
+		}
+		return certificate.LoadCA(certname, certBytes, keyBytes)
+	}
+
+	certDir := viper.GetString("cert.directory")
+	if certDir == "" {
+		configDir, err := os.UserConfigDir()
+		if err != nil {
+			return nil, fmt.Errorf("获取用户配置目录失败: %w", err)
+		}
+		certDir = filepath.Join(configDir, "wx_channels_download", "certs")
+	}
+	validityDays := viper.GetInt("cert.validityDays")
+	if validityDays <= 0 {
+		validityDays = 397
+	}
+	renewBeforeDays := viper.GetInt("cert.renewBeforeDays")
+	if renewBeforeDays <= 0 {
+		renewBeforeDays = 30
+	}
+	return certificate.EnsureLocalCA(certificate.LocalCAOptions{
+		Directory:   certDir,
+		Name:        certname,
+		Validity:    time.Duration(validityDays) * 24 * time.Hour,
+		RenewBefore: time.Duration(renewBeforeDays) * 24 * time.Hour,
+	})
 }

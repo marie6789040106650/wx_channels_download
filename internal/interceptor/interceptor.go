@@ -87,15 +87,15 @@ func (c *Interceptor) Start() error {
 	}
 	c.proxy = client
 	if !c.Settings.ProxySkipInstallRootCert {
-		existing, err := certificate.CheckHasCertificate(c.Cert.Name)
+		existing, err := certificate.IsCertificateInstalled(c.Cert.Cert)
 		if err != nil {
-			return fmt.Errorf("检查证书失败: %v", err)
+			return fmt.Errorf("检查本机证书失败: %v", err)
 		}
 		if !existing {
 			fmt.Printf("正在安装证书...\n")
-			if err := certificate.InstallCertificate(c.Cert.Cert); err != nil {
-				return fmt.Errorf("安装证书失败: %v", err)
-			}
+		}
+		if err := certificate.EnsureCertificateTrusted(c.Cert.Name, c.Cert.Cert); err != nil {
+			return fmt.Errorf("安装或更新本机证书失败: %v", err)
 		}
 	}
 	if !buildtags.UsingSunnyNet && c.Settings.ProxySetSystem && !c.Settings.ProxyTun {
