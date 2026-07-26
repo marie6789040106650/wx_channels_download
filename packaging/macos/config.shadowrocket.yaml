@@ -1,0 +1,20 @@
+api:
+  protocol: http
+  hostname: 127.0.0.1
+  port: 2022
+
+proxy:
+  # 不修改 macOS 系统代理，避免覆盖 Shadowrocket。
+  system: false
+  hostname: 127.0.0.1
+  port: 2023
+  tun: false
+  skipInstallRootCert: false
+
+cert:
+  name: wx_channels_download Local CA
+  validityDays: 397
+  renewBeforeDays: 30
+
+download:
+  dir: "%UserDownloads%"

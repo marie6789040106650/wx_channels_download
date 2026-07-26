@@ -15,6 +15,14 @@ https://sph.litao.workers.dev/
 
 下载[本 fork 的构建包](https://github.com/marie6789040106650/wx_channels_download/releases)。首次打开会为本机生成独立证书、安装到当前用户证书库，然后启动服务。
 
+Intel Mac 普通用户请下载 Release 中名称包含 `macOS-Intel-普通版` 的 ZIP，
+解压后双击 `启动.command`。使用说明、程序和已经正确命名的配置文件均包含在压缩包内。
+证书只需首次安装；以后每次下载前仍需运行 `启动.command`，下载结束后按
+`Control+C` 退出。
+
+正在使用 Shadowrocket 时，请先退出 Shadowrocket 再运行普通版；共存版不会修改系统代理，
+仅适合能够自行将目标流量转发到 `127.0.0.1:2023` 的用户。
+
 当终端提示「代理服务启动成功」就说明可以使用了。
 
 ![正常使用](./docs/assets/app_screenshot1.png)

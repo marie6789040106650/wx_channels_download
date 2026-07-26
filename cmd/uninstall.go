@@ -5,6 +5,7 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 
 	"wx_channel/pkg/certificate"
 	"wx_channel/pkg/system"
@@ -34,10 +35,12 @@ type UninstallCertificateCommandArgs struct {
 }
 
 func uninstall_certificate_command(args *UninstallCertificateCommandArgs) {
-	settings := system.ProxySettings{}
-	if err := system.DisableProxy(settings); err != nil {
-		fmt.Printf("\nERROR 取消代理失败 %v\n", err.Error())
-		return
+	if viper.GetBool("proxy.system") {
+		settings := system.ProxySettings{}
+		if err := system.DisableProxy(settings); err != nil {
+			fmt.Printf("\nERROR 取消代理失败 %v\n", err.Error())
+			return
+		}
 	}
 	if err := certificate.UninstallCertificate(args.CertFiles.Name); err != nil {
 		fmt.Printf("\nERROR 删除根证书失败 %v\n", err.Error())
