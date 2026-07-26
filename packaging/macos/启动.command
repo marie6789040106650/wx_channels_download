@@ -26,7 +26,7 @@ xattr -d com.apple.quarantine "$PROGRAM" 2>/dev/null || true
 
 if pgrep -x Shadowrocket >/dev/null 2>&1 && grep -Eq '^[[:space:]]*system:[[:space:]]*true' "$CONFIG"; then
   printf '检测到 Shadowrocket 正在运行。\n'
-  printf '为避免代理冲突，请先退出 Shadowrocket，或改用 Shadowrocket 共存配置。\n\n'
+  printf '为避免代理冲突，请先退出 Shadowrocket，再重新双击本启动文件。\n\n'
   read -r -p "按回车键退出..."
   exit 1
 fi
