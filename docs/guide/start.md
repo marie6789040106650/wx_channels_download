@@ -12,7 +12,7 @@ title: 下载
 </div>
 </ClientOnly>
 
-下载对应平台的构建包：<https://github.com/ltaoo/wx_channels_download/releases>
+下载对应平台的构建包：<https://github.com/marie6789040106650/wx_channels_download/releases>
 
 
 ## 如何选择构建包

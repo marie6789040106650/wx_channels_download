@@ -30,6 +30,16 @@ update:
   proxy: ""
   mirror: ""
 
+cert:
+  # 留空时保存在当前用户配置目录，不会使用项目内共享私钥
+  directory: ""
+  name: "wx_channels_download Local CA"
+  validityDays: 397
+  renewBeforeDays: 30
+  # 只有 file 与 key 同时配置时才改用自定义证书
+  file: ""
+  key: ""
+
 proxy:
   system: true
   hostname: "127.0.0.1"

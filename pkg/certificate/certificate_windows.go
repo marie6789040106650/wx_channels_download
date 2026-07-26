@@ -86,6 +86,18 @@ func installCertificate(cert_data []byte) error {
 	return nil
 }
 
+func isCertificateInstalled(certData []byte) (bool, error) {
+	cert, err := parseCertificate(certData)
+	if err != nil {
+		return false, err
+	}
+	return CheckHasCertificate(cert.Subject.CommonName)
+}
+
+func removeStaleCertificates(name string, keepCertData []byte) error {
+	return nil
+}
+
 func uninstallCertificate(name string) error {
 	fmt.Println(name)
 	// Remove-Item "Cert:\LocalMachine\Root\D70CD039051F77C30673B8209FC15EFA650ED52C"
