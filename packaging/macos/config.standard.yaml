@@ -1,0 +1,19 @@
+api:
+  protocol: http
+  hostname: 127.0.0.1
+  port: 2022
+
+proxy:
+  system: true
+  hostname: 127.0.0.1
+  port: 2023
+  tun: false
+  skipInstallRootCert: false
+
+cert:
+  name: wx_channels_download Local CA
+  validityDays: 397
+  renewBeforeDays: 30
+
+download:
+  dir: "%UserDownloads%"
