@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>内容工作台</title>
+  <link rel="stylesheet" href="/library-assets/library.css">
+  <script defer src="/library-assets/library.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="内容工作台首页">
+        <span class="brand-mark">微</span>
+        <span>
+          <strong>内容工作台</strong>
+          <small>本机筛选与下载</small>
+        </span>
+      </a>
+      <nav class="top-actions" aria-label="页面导航">
+        <a class="quiet-button" href="/download">下载任务</a>
+        <button class="quiet-button" id="refresh-button" type="button">刷新</button>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div>
+          <p class="eyebrow">LOCAL CONTENT LIBRARY</p>
+          <h1>先筛选，再下载。</h1>
+          <p class="hero-copy">打开微信中的视频号主页或公众号文章，点击“内容工作台”，内容会在这里分页展示。可搜索、多选、全选当前页并批量下载。</p>
+        </div>
+        <div class="connection-card" id="connection-card">
+          <span class="status-dot" id="status-dot"></span>
+          <div>
+            <strong id="connection-title">正在连接本机服务</strong>
+            <small id="connection-copy">127.0.0.1，仅在本机访问</small>
+          </div>
+        </div>
+      </section>
+
+      <section class="workspace">
+        <aside class="source-panel">
+          <div class="source-tabs" role="tablist" aria-label="内容类型">
+            <button class="source-tab active" id="tab-mp" data-source="mp" type="button">公众号</button>
+            <button class="source-tab" id="tab-channels" data-source="channels" type="button">视频号</button>
+          </div>
+
+          <section id="mp-source-panel">
+            <label class="field-label" for="account-search">公众号</label>
+            <div class="search-box compact">
+              <span aria-hidden="true">⌕</span>
+              <input id="account-search" type="search" placeholder="搜索已捕获的公众号">
+            </div>
+            <div class="source-list" id="account-list"></div>
+            <div class="empty-note" id="account-empty" hidden>
+              <strong>还没有公众号</strong>
+              <span>先在微信打开任意公众号文章，等待页面出现“下载”按钮，然后回到这里刷新。</span>
+            </div>
+          </section>
+
+          <section id="channels-source-panel" hidden>
+            <label class="field-label" for="channel-search">视频号</label>
+            <form class="search-box compact" id="channel-search-form">
+              <span aria-hidden="true">⌕</span>
+              <input id="channel-search" type="search" placeholder="输入视频号名称">
+              <button type="submit">查找</button>
+            </form>
+            <div class="source-list" id="channel-list"></div>
+            <div class="empty-note" id="channel-empty">
+              <strong>从微信进入更快</strong>
+              <span>在视频号主页点击“内容工作台”，会自动带入当前账号；也可以在这里搜索。</span>
+            </div>
+          </section>
+        </aside>
+
+        <section class="content-panel">
+          <div class="content-head">
+            <div class="selected-source" id="selected-source">
+              <div class="source-avatar placeholder" id="selected-avatar">微</div>
+              <div>
+                <h2 id="selected-title">请选择一个公众号</h2>
+                <p id="selected-subtitle">内容只保存在本机下载列表中</p>
+              </div>
+            </div>
+            <div class="head-actions">
+              <button class="primary-button" id="download-selected" type="button" disabled>
+                下载选中 <span id="selected-count">0</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="search-box content-search">
+              <span aria-hidden="true">⌕</span>
+              <input id="content-search" type="search" placeholder="搜索标题、摘要或作者">
+            </div>
+            <select id="tag-filter" aria-label="标签或分组" hidden>
+              <option value="">全部标签</option>
+            </select>
+            <select id="page-size" aria-label="每页数量">
+              <option value="12">每页 12 条</option>
+              <option value="24" selected>每页 24 条</option>
+              <option value="48">每页 48 条</option>
+            </select>
+          </div>
+
+          <div class="selection-bar">
+            <label>
+              <input id="select-page" type="checkbox">
+              <span>全选当前页</span>
+            </label>
+            <span id="content-summary">尚未载入内容</span>
+            <button class="text-button" id="clear-selection" type="button">清除选择</button>
+          </div>
+
+          <div class="notice" id="notice" hidden></div>
+          <div class="content-grid" id="content-grid"></div>
+          <div class="blank-state" id="blank-state">
+            <div class="blank-icon">⌁</div>
+            <h3>选择左侧账号开始</h3>
+            <p>工作台不会自动下载；只有你选中内容并确认后才会创建任务。</p>
+          </div>
+
+          <footer class="pagination" id="pagination" hidden>
+            <button class="quiet-button" id="prev-page" type="button">上一页</button>
+            <span id="page-indicator">第 1 页</span>
+            <button class="quiet-button" id="next-page" type="button">下一页</button>
+            <button class="quiet-button accent" id="load-more" type="button">继续载入</button>
+          </footer>
+        </section>
+      </section>
+    </main>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+</body>
+</html>

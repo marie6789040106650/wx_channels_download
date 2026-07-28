@@ -113,6 +113,11 @@ func (c *Interceptor) Start() error {
 		if err != nil {
 			return fmt.Errorf("读取当前系统代理失败: %v", err)
 		}
+		// A force-quit can leave our own endpoint enabled in macOS. Treat it as
+		// stale state instead of restoring the dead endpoint on the next exit.
+		if sameProxyEndpoint(previous, &proxySettings) {
+			previous = nil
+		}
 		if err := system.EnableProxy(proxySettings); err != nil {
 			return fmt.Errorf("设置代理失败: %v", err)
 		}
@@ -120,30 +125,17 @@ func (c *Interceptor) Start() error {
 		c.systemProxyConfigured = true
 	}
 	if err := client.Start(c.Settings.ProxyServerPort); err != nil {
-		return err
+		restoreErr := c.restoreSystemProxy()
+		closeErr := client.Close()
+		return errors.Join(err, restoreErr, closeErr)
 	}
 	return nil
 }
 
 func (c *Interceptor) Stop() error {
 	var stopErrors []error
-	if !buildtags.UsingSunnyNet && c.systemProxyConfigured {
-		arg := system.ProxySettings{
-			Device:   c.Settings.ProxyDevice,
-			Hostname: c.Settings.ProxyServerHostname,
-			Port:     strconv.Itoa(c.Settings.ProxyServerPort),
-		}
-		var err error
-		if c.previousSystemProxy == nil {
-			err = system.DisableProxy(arg)
-		} else {
-			err = system.EnableProxy(*c.previousSystemProxy)
-		}
-		if err != nil {
-			stopErrors = append(stopErrors, fmt.Errorf("恢复系统代理失败: %v", err))
-		} else {
-			c.systemProxyConfigured = false
-		}
+	if err := c.restoreSystemProxy(); err != nil {
+		stopErrors = append(stopErrors, err)
 	}
 	if c.proxy != nil {
 		if err := c.proxy.Close(); err != nil {
@@ -151,6 +143,46 @@ func (c *Interceptor) Stop() error {
 		}
 	}
 	return errors.Join(stopErrors...)
+}
+
+func sameProxyEndpoint(left, right *system.ProxySettings) bool {
+	if left == nil || right == nil {
+		return false
+	}
+	return left.Hostname == right.Hostname && left.Port == right.Port
+}
+
+func (c *Interceptor) restoreSystemProxy() error {
+	if buildtags.UsingSunnyNet || !c.systemProxyConfigured {
+		return nil
+	}
+
+	owned := &system.ProxySettings{
+		Device:   c.Settings.ProxyDevice,
+		Hostname: c.Settings.ProxyServerHostname,
+		Port:     strconv.Itoa(c.Settings.ProxyServerPort),
+	}
+	current, err := system.FetchCurProxy(system.ProxySettings{Device: c.Settings.ProxyDevice})
+	if err != nil {
+		return fmt.Errorf("读取当前系统代理失败: %v", err)
+	}
+	// If the user or another application changed the proxy while we were
+	// running, their newer choice owns the setting and must not be overwritten.
+	if current == nil || !sameProxyEndpoint(current, owned) {
+		c.systemProxyConfigured = false
+		return nil
+	}
+
+	if c.previousSystemProxy == nil {
+		err = system.DisableProxy(*owned)
+	} else {
+		err = system.EnableProxy(*c.previousSystemProxy)
+	}
+	if err != nil {
+		return fmt.Errorf("恢复系统代理失败: %v", err)
+	}
+	c.systemProxyConfigured = false
+	return nil
 }
 
 func (c *Interceptor) SetVersion(v string) {

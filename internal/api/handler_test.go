@@ -115,23 +115,10 @@ func TestDownloadTaskStatusFilterMapsWaitToWaitingStatuses(t *testing.T) {
 	}
 }
 
-func TestDownloadTaskPauseAllFilterDefaultsToPausableStatuses(t *testing.T) {
+func TestDownloadTaskPauseAllFilterDefaultsToAllTasks(t *testing.T) {
 	filter := downloadTaskPauseAllFilter("")
-	if filter == nil {
-		t.Fatal("filter is nil, want default pause statuses")
-	}
-	want := []base.Status{
-		base.DownloadStatusReady,
-		base.DownloadStatusRunning,
-		base.DownloadStatusWait,
-	}
-	if len(filter.Statuses) != len(want) {
-		t.Fatalf("len(statuses) = %d, want %d", len(filter.Statuses), len(want))
-	}
-	for i := range want {
-		if filter.Statuses[i] != want[i] {
-			t.Fatalf("statuses[%d] = %q, want %q", i, filter.Statuses[i], want[i])
-		}
+	if filter != nil {
+		t.Fatalf("filter = %#v, want nil so Downloader.Pause clears its waiting queue", filter)
 	}
 }
 

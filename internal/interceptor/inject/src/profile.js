@@ -3,12 +3,43 @@
  */
 (() => {
   var my_username = "";
+  function __wx_insert_content_library_btn() {
+    const $operation = document.querySelector(".opr-area");
+    if (!$operation) {
+      return false;
+    }
+    if (document.getElementById("__wx_content_library_btn__")) {
+      return true;
+    }
+    const $btn = document.createElement("button");
+    $btn.id = "__wx_content_library_btn__";
+    $btn.className = "button h-7 ml-2 weui-btn weui-btn_default weui-btn_mini";
+    $btn.innerText = "内容工作台";
+    $btn.onclick = () => {
+      const queries = WXU.get_queries(window.location.href || "");
+      if (!queries.username) {
+        WXU.error({ msg: "username 不能为空" });
+        return;
+      }
+      const url = new URL(WXEnv.apiOrigin + "/library");
+      url.searchParams.set("source", "channels");
+      url.searchParams.set("username", queries.username);
+      window.open(url.toString(), "_blank");
+    };
+    $operation.appendChild($btn);
+    return true;
+  }
+
   function __wx_insert_batch_download_btn() {
     const $operation = document.querySelector(".opr-area");
     if (!$operation) {
       return false;
     }
+    if (document.getElementById("__wx_batch_download_btn__")) {
+      return true;
+    }
     const $btn = document.createElement("button");
+    $btn.id = "__wx_batch_download_btn__";
     $btn.className = "button h-7 ml-2 weui-btn weui-btn_default weui-btn_mini";
     $btn.innerText = "批量下载";
 
@@ -141,6 +172,7 @@
     my_username = data.mainFinderUsername;
   });
   WXU.observe_node(".opr-area", () => {
+    __wx_insert_content_library_btn();
     __wx_insert_batch_download_btn();
   });
 })();

@@ -404,6 +404,19 @@
       y: y - 48,
     };
   }
+  function open_content_library() {
+    const url = new URL(WXEnv.apiOrigin + "/library");
+    url.searchParams.set("source", "mp");
+    const biz = window.biz || window.__biz || "";
+    const token = WXU.config.officialServerRefreshToken ?? "";
+    if (biz) {
+      url.searchParams.set("biz", biz);
+    }
+    if (token) {
+      url.searchParams.set("token", token);
+    }
+    window.open(url.toString(), "_blank");
+  }
   function insert_download_button() {
     insert_style();
     document.body.classList.add("wx-officialaccount-download-menu-mounted");
@@ -476,7 +489,14 @@
         ...(WXEnv.isWeChatBrowser
           ? [
               new Timeless.ui.MenuItemCore({
-                label: "推送列表",
+                label: "内容工作台",
+                onClick() {
+                  open_content_library();
+                  dropdown$.hide();
+                },
+              }),
+              new Timeless.ui.MenuItemCore({
+                label: "快速查看推送",
                 onClick() {
                   msgListDialog$.show();
                   dropdown$.hide();
