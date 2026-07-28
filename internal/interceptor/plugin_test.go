@@ -44,7 +44,7 @@ func (ctx *channelPluginContext) SetStatusCode(code int) {
 	ctx.res.StatusCode = code
 }
 
-func TestChannelInjectsShadcnCSSInlineAndOtherAssetsFromSameOrigin(t *testing.T) {
+func TestChannelInjectsWeUICSSInlineAndOtherAssetsFromSameOrigin(t *testing.T) {
 	cfg := &InterceptorConfig{
 		APIServerProtocol: "http",
 		APIServerHostname: "127.0.0.1",
@@ -52,7 +52,7 @@ func TestChannelInjectsShadcnCSSInlineAndOtherAssetsFromSameOrigin(t *testing.T)
 		APIServerAddr:     "127.0.0.1:2022",
 	}
 	files := newTestChannelInjectedFiles(t, map[string]string{
-		"lib/timeless/0.28.0/timeless.shadcn.css": `@layer utilities{.tt-py-1{padding-block:calc(var(--spacing) * 1)}}`,
+		"lib/timeless/0.28.0/timeless.weui.css": `@layer utilities{.tt-py-1{padding-block:calc(var(--spacing) * 1)}}`,
 	})
 	plugins := CreateChannelInterceptorPlugins(&Interceptor{
 		Version:           "test-version",
@@ -77,13 +77,13 @@ func TestChannelInjectsShadcnCSSInlineAndOtherAssetsFromSameOrigin(t *testing.T)
 	plugins[0].OnResponse(ctx)
 
 	if !strings.Contains(ctx.body, `<style>.tt-py-1{padding-block:calc(var(--spacing) * 1)}</style>`) {
-		t.Fatalf("channel HTML does not contain inline shadcn CSS:\n%s", ctx.body)
+		t.Fatalf("channel HTML does not contain inline WeUI CSS:\n%s", ctx.body)
 	}
-	if strings.Contains(ctx.body, "timeless.shadcn.css") {
-		t.Fatalf("channel HTML should inline shadcn CSS instead of linking it:\n%s", ctx.body)
+	if strings.Contains(ctx.body, "timeless.weui.css") {
+		t.Fatalf("channel HTML should inline WeUI CSS instead of linking it:\n%s", ctx.body)
 	}
 	if strings.Contains(ctx.body, "@layer") {
-		t.Fatalf("inline shadcn CSS should not contain cascade layer wrappers:\n%s", ctx.body)
+		t.Fatalf("inline WeUI CSS should not contain cascade layer wrappers:\n%s", ctx.body)
 	}
 	componentsCSS := `href="/__wx_channels_assets/src/components.css"`
 	if !strings.Contains(ctx.body, `<link rel="stylesheet" `+componentsCSS+`>`) {

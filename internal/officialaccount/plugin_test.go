@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dop251/goja"
+
 	"wx_channel/internal/interceptor"
 	"wx_channel/internal/interceptor/proxy"
 )
@@ -55,7 +57,7 @@ func (ctx *officialAccountPluginContext) SetStatusCode(code int) {
 	ctx.res.StatusCode = code
 }
 
-func TestOfficialAccountInjectsTimelessShadcnCSSInline(t *testing.T) {
+func TestOfficialAccountInjectsTimelessWeUICSSInline(t *testing.T) {
 	cfg := &OfficialAccountConfig{
 		Enabled:  true,
 		Protocol: "http",
@@ -63,7 +65,7 @@ func TestOfficialAccountInjectsTimelessShadcnCSSInline(t *testing.T) {
 		Port:     2022,
 	}
 	files := newOfficialAccountTestInjectedFiles(t, map[string]string{
-		"lib/timeless/0.28.0/timeless.shadcn.css": `@layer utilities{.tt-py-1{padding-block:calc(var(--spacing) * 1)}}`,
+		"lib/timeless/0.28.0/timeless.weui.css": `@layer utilities{.tt-py-1{padding-block:calc(var(--spacing) * 1)}}`,
 	})
 	plugin := CreateOfficialAccountInterceptorPlugin(cfg, files, "test-version")
 	ctx := &officialAccountPluginContext{
@@ -89,13 +91,13 @@ func TestOfficialAccountInjectsTimelessShadcnCSSInline(t *testing.T) {
 	}
 
 	if !strings.Contains(ctx.body, `<style nonce="testnonce">.tt-py-1{padding-block:calc(var(--spacing) * 1)}</style>`) {
-		t.Fatalf("official account HTML does not contain inline shadcn CSS:\n%s", ctx.body)
+		t.Fatalf("official account HTML does not contain inline WeUI CSS:\n%s", ctx.body)
 	}
-	if strings.Contains(ctx.body, "timeless.shadcn.css") {
-		t.Fatalf("official account HTML should inline shadcn CSS instead of linking it:\n%s", ctx.body)
+	if strings.Contains(ctx.body, "timeless.weui.css") {
+		t.Fatalf("official account HTML should inline WeUI CSS instead of linking it:\n%s", ctx.body)
 	}
 	if strings.Contains(ctx.body, "@layer") {
-		t.Fatalf("inline shadcn CSS should not contain cascade layer wrappers:\n%s", ctx.body)
+		t.Fatalf("inline WeUI CSS should not contain cascade layer wrappers:\n%s", ctx.body)
 	}
 	componentsCSS := `href="/__wx_channels_assets/src/components.css"`
 	if !strings.Contains(ctx.body, `<link nonce="testnonce" rel="stylesheet" `+componentsCSS+`>`) {
@@ -115,6 +117,97 @@ func TestOfficialAccountInjectsTimelessShadcnCSSInline(t *testing.T) {
 	if cssIdx > jsIdx {
 		t.Fatalf("weui CSS should be injected before weui JS")
 	}
+}
+
+func TestOfficialAccountScriptConnectsLocalServiceAndRegistersPageHooks(t *testing.T) {
+	files := interceptor.NewChannelInjectedFiles(filepath.Join("..", "interceptor", "inject"))
+	script := string(files.JSWechatOfficialAccount)
+	if script == "" {
+		t.Fatal("official account script is empty")
+	}
+
+	vm := goja.New()
+	if _, err := vm.RunString(`
+		var window = this;
+		var __loaded;
+		var __websocket;
+		var __websocketURL = "";
+		var __observed = [];
+		var __credential;
+		var location = {
+			pathname: "/s/example",
+			href: "https://mp.weixin.qq.com/s/example#wechat_redirect",
+			search: ""
+		};
+		window.location = location;
+		window.biz = "test-biz";
+		window.key = "test-key";
+		window.uin = "test-uin";
+		window.nickname = "Test Account";
+		var document = {
+			title: "Test Article",
+			createElement: function () { return {}; },
+			head: { appendChild: function () {} },
+			body: { classList: { add: function () {} } }
+		};
+		var WXEnv = {
+			mpWSURL: "ws://127.0.0.1:2022/ws/mp",
+			apiOrigin: "http://127.0.0.1:2022"
+		};
+		var WXU = {
+			config: { officialAccountEnabled: true },
+			Events: { OfficialAccountRefresh: "refresh" },
+			onWindowLoaded: function (callback) { __loaded = callback; },
+			observe_node: function (selector) { __observed.push(selector); },
+			emit: function (event, credential) { __credential = credential; },
+			request: async function () { return [null, {}]; },
+			log: function () {},
+			parseJSON: function () { return [null, {}]; }
+		};
+		function WebSocket(url) {
+			__websocketURL = url;
+			__websocket = this;
+			this.readyState = 1;
+			this.send = function () {};
+		}
+		function setInterval() { return 1; }
+		function clearInterval() {}
+	`); err != nil {
+		t.Fatalf("prepare JavaScript runtime: %v", err)
+	}
+	if _, err := vm.RunString(script); err != nil {
+		t.Fatalf("load official account script: %v", err)
+	}
+	if _, err := vm.RunString(`__loaded(); __websocket.onopen();`); err != nil {
+		t.Fatalf("run official account page startup: %v", err)
+	}
+
+	if got := vm.Get("__websocketURL").String(); got != "ws://127.0.0.1:2022/ws/mp" {
+		t.Fatalf("websocket URL = %q, want local Official Account websocket", got)
+	}
+	var observed []string
+	if err := vm.ExportTo(vm.Get("__observed"), &observed); err != nil {
+		t.Fatalf("export observed selectors: %v", err)
+	}
+	if !containsString(observed, ".wx_follow_media") {
+		t.Fatalf("observed selectors = %v, want RSS mount selector", observed)
+	}
+	if !containsString(observed, ".interaction_bar") {
+		t.Fatalf("observed selectors = %v, want download button selector", observed)
+	}
+	credential := vm.Get("__credential").ToObject(vm)
+	if got := credential.Get("refresh_uri").String(); got != "https://mp.weixin.qq.com/s/example" {
+		t.Fatalf("refresh_uri = %q, want exact article URL without fragment", got)
+	}
+}
+
+func containsString(items []string, want string) bool {
+	for _, item := range items {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestOfficialAccountMocksSameOriginStaticAssets(t *testing.T) {

@@ -169,11 +169,11 @@ func CreateChannelInterceptorPlugins(interceptor *Interceptor, files *ChannelInj
 					/** 全局错误捕获并展示弹窗 */
 					AppendScriptSrcs(&injected, "", ChannelSrcAssetURL(assetBaseURL, "error.js"))
 				}
-				var shadcnCSS []byte
+				var weuiCSS []byte
 				if files != nil {
-					shadcnCSS = files.CSSTimelessShadcn
+					weuiCSS = files.CSSTimelessWeUI
 				}
-				AppendSharedLibAssetsWithInlineShadcnCSS(&injected, assetBaseURL, version, "", "", shadcnCSS)
+				AppendSharedLibAssetsWithInlineWeUICSS(&injected, assetBaseURL, version, "", "", weuiCSS)
 				AppendStylesheetHrefs(&injected, "", ChannelSrcAssetURL(assetBaseURL, "components.css"))
 				cfg_byte, _ := json.Marshal(cfg)
 				AppendInlineScript(&injected, "", fmt.Sprintf(`var __wx_channels_config__ = %s; var __wx_channels_version__ = "%s";`, string(cfg_byte), version))

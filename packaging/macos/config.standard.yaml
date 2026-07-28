@@ -15,5 +15,8 @@ cert:
   validityDays: 397
   renewBeforeDays: 30
 
+mp:
+  enabled: true
+
 download:
   dir: "%UserDownloads%"

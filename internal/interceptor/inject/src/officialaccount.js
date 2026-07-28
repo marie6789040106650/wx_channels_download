@@ -173,6 +173,7 @@
   }
   function render_rss_button(acct) {
     var $btn = document.createElement("div");
+    $btn.id = "__wx_channels_rss__";
     $btn.style.cssText = `position: relative; top: -3px; width: 16px; height: 16px; margin-left: 6px; cursor: pointer;`;
     $btn.innerHTML = RSSIcon;
     $btn.onclick = function () {
@@ -215,13 +216,19 @@
   }
   function insert_rss_button(acct) {
     if (!acct.biz || !acct.key) {
-      return;
+      return false;
+    }
+    if (document.getElementById("__wx_channels_rss__")) {
+      return true;
     }
     var $wraps = document.querySelectorAll(".wx_follow_media");
     var $container = $wraps[$wraps.length - 1];
-    console.log("$container", $container);
+    if (!$container) {
+      return false;
+    }
     var $btn = render_rss_button(acct);
     $container.appendChild($btn);
+    return true;
   }
   function DownloaderPanel(props) {
     const vm$ = DownloaderPanelViewModel({
@@ -402,11 +409,11 @@
     document.body.classList.add("wx-officialaccount-download-menu-mounted");
     var $wraps = document.querySelectorAll(".interaction_bar");
     var $container = $wraps[$wraps.length - 1];
-    if (window.cgiDataNew.page_type === 2) {
+    if (window.cgiDataNew && window.cgiDataNew.page_type === 2) {
       $container = $wraps[0];
     }
     if (!$container || !$container.lastElementChild) {
-      return;
+      return false;
     }
     const popover$ = new Timeless.ui.PopoverCore({
       offsetY: 4,
@@ -446,7 +453,8 @@
         new Timeless.ui.MenuItemCore({
           label: "复制文章HTML",
           onClick() {
-            const content = window.cgiDataNew.content_noencode;
+            const content =
+              window.cgiDataNew && window.cgiDataNew.content_noencode;
             if (!content) {
               WXU.toast("文章HTML为空，请使用「复制页面HTML」");
               return;
@@ -459,7 +467,7 @@
         new Timeless.ui.MenuItemCore({
           label: "复制页面HTML",
           onClick() {
-            const content = window.body.innerHTML;
+            const content = document.body.innerHTML;
             WXU.copy(content);
             WXU.toast("复制成功");
             dropdown$.hide();
@@ -564,6 +572,7 @@
     msgListDialog$.onStateChange((state) => {
       msgListOverlay.style.display = state.visible ? "flex" : "none";
     });
+    return true;
   }
   window.insert_download_button = insert_download_button;
   async function main() {
@@ -610,24 +619,30 @@
         biz: window.biz || window.__biz,
         uin: window.uin,
         key: window.key,
-        refresh_uri: (() => {
-          const params = new URLSearchParams(window.location.search);
-          const biz = params.get("__biz");
-          const mid = params.get("mid");
-          const idx = params.get("idx");
-          const sn = params.get("sn");
-          return `https://mp.weixin.qq.com/s?__biz=${biz}&mid=${mid}&idx=${idx}&sn=${sn}`;
-        })(),
+        refresh_uri: window.location.href.split("#")[0],
         pass_ticket: window.pass_ticket,
         appmsg_token: window.appmsg_token,
       };
+      connect(_OfficialAccountCredentials).catch((error) => {
+        console.error("ws/mp connect failed", error);
+      });
+      WXU.observe_node(".wx_follow_media", () => {
+        insert_rss_button(_OfficialAccountCredentials);
+      });
       var __download_btn_inserted = false;
-      WXU.observe_node(".interaction_bar", () => {
+      function ensure_download_button(attempts_left) {
         if (__download_btn_inserted) {
           return;
         }
-        __download_btn_inserted = true;
-        insert_download_button();
+        __download_btn_inserted = insert_download_button();
+        if (!__download_btn_inserted && attempts_left > 0) {
+          setTimeout(() => {
+            ensure_download_button(attempts_left - 1);
+          }, 200);
+        }
+      }
+      WXU.observe_node(".interaction_bar", () => {
+        ensure_download_button(20);
       });
     }
   }
