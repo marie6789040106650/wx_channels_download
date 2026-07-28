@@ -40,15 +40,21 @@ Apple 芯片（M1/M2/M3/M4 等）Mac：
 
 四、正在使用 Shadowrocket
 
-普通版会设置 macOS 系统代理，不能与正在运行的 Shadowrocket 同时使用。
-即使证书已经安装，运行普通版期间重新开启 Shadowrocket 仍可能产生代理冲突。
+普通版可以与 Shadowrocket 同时运行，不需要另外下载共存版。
 
-普通用户的推荐顺序：
+推荐用法：
 
-1. 退出 Shadowrocket。
-2. 双击“启动.command”并完成下载。
-3. 在终端窗口按 Control+C 退出本程序。
-4. 重新开启 Shadowrocket。
+1. 保持 Shadowrocket 正常开启。
+2. 双击“启动.command”。
+3. 启动器会自动检测 Shadowrocket 的本地代理入口。
+4. 看到“已自动启用共存模式”后即可正常使用。
+5. 使用结束后按 Control+C，只会退出本程序，不会关闭 Shadowrocket。
+
+本程序不会再开启第二套 TUN。Shadowrocket 继续负责 TUN 和外网连接，
+本程序只负责微信内容识别与下载。
+
+如果提示“未检测到 Shadowrocket 本地代理入口”，程序仍会继续启动，
+不会修改 Shadowrocket；请确认 Shadowrocket 已正常连接后再试。
 
 五、证书和隐私
 

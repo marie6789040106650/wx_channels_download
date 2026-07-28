@@ -20,8 +20,9 @@ Intel Mac 普通用户请下载 Release 中名称包含 `macOS-Intel-普通版` 
 证书只需首次安装；以后每次下载前仍需运行 `启动.command`，下载结束后按
 `Control+C` 退出。
 
-正在使用 Shadowrocket 时，请先退出 Shadowrocket 再运行本程序。下载结束并按
-`Control+C` 退出本程序后，可以重新开启 Shadowrocket。
+普通版可以与 Shadowrocket 同时运行。启动器会自动检测 Shadowrocket 的本地
+代理入口并串联使用，不会再开启第二套 TUN，也不会关闭或修改 Shadowrocket。
+下载结束后按 `Control+C` 只会退出本程序。
 
 当终端提示「代理服务启动成功」就说明可以使用了。
 

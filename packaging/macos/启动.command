@@ -1,33 +1,57 @@
-#!/bin/bash
+#!/bin/zsh
 
 set -u
 
 PACKAGE_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROGRAM="$PACKAGE_DIR/wx_channels_download"
 CONFIG="$PACKAGE_DIR/config.yaml"
+PGREP_BIN="${WXCD_PGREP_BIN:-/usr/bin/pgrep}"
+NC_BIN="${WXCD_NC_BIN:-/usr/bin/nc}"
+OPEN_BIN="${WXCD_OPEN_BIN:-/usr/bin/open}"
+OPEN_DELAY="${WXCD_OPEN_DELAY:-2}"
+SHADOWROCKET_HOST="${WXCD_SHADOWROCKET_HOST:-127.0.0.1}"
+SHADOWROCKET_PORT="${WXCD_SHADOWROCKET_PORT:-1082}"
+UPSTREAM_PROXY=""
 
 printf '\nwx_channels_download 本机版\n\n'
 
 if [ ! -f "$PROGRAM" ] || [ ! -f "$CONFIG" ]; then
   printf '安装包不完整：程序和 config.yaml 必须与本文件放在同一文件夹。\n\n'
-  read -r -p "按回车键退出..."
+  printf '按回车键退出...'
+  read -r
   exit 1
 fi
 
 chmod 0755 "$PROGRAM"
 xattr -d com.apple.quarantine "$PROGRAM" 2>/dev/null || true
 
-if pgrep -x Shadowrocket >/dev/null 2>&1 && grep -Eq '^[[:space:]]*system:[[:space:]]*true' "$CONFIG"; then
+shadowrocket_running() {
+  "$PGREP_BIN" -x Shadowrocket >/dev/null 2>&1 ||
+    "$PGREP_BIN" -x MacPacketTunnel >/dev/null 2>&1
+}
+
+shadowrocket_proxy_ready() {
+  "$NC_BIN" -z -w 1 "$SHADOWROCKET_HOST" "$SHADOWROCKET_PORT" >/dev/null 2>&1
+}
+
+if shadowrocket_running; then
   printf '检测到 Shadowrocket 正在运行。\n'
-  printf '为避免代理冲突，请先退出 Shadowrocket，再重新双击本启动文件。\n\n'
-  read -r -p "按回车键退出..."
-  exit 1
+  if shadowrocket_proxy_ready; then
+    UPSTREAM_PROXY="http://${SHADOWROCKET_HOST}:${SHADOWROCKET_PORT}"
+    printf '已自动启用共存模式，网络将继续通过 Shadowrocket。\n\n'
+  else
+    printf '未检测到 Shadowrocket 本地代理入口，将使用系统当前网络继续启动。\n'
+    printf '本程序不会关闭或修改 Shadowrocket。\n\n'
+  fi
 fi
 
-(sleep 2; open "http://127.0.0.1:2022") >/dev/null 2>&1 &
+(sleep "$OPEN_DELAY"; "$OPEN_BIN" "http://127.0.0.1:2022") >/dev/null 2>&1 &
 
 printf '程序启动后会自动打开管理页面，可下载视频号内容和公众号文章。\n'
 printf '保持此窗口打开；使用结束后按 Control+C 安全退出。\n\n'
 
 cd "$PACKAGE_DIR"
+if [ -n "$UPSTREAM_PROXY" ]; then
+  exec "$PROGRAM" --config "$CONFIG" --upstream-proxy "$UPSTREAM_PROXY"
+fi
 exec "$PROGRAM" --config "$CONFIG"
