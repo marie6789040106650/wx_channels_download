@@ -9,11 +9,15 @@ proxy:
   port: 2023
   tun: false
   skipInstallRootCert: false
+  upstreamProxy: ""
 
 cert:
   name: wx_channels_download Local CA
   validityDays: 397
   renewBeforeDays: 30
+
+mp:
+  enabled: true
 
 download:
   dir: "%UserDownloads%"

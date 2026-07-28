@@ -39,6 +39,7 @@ var (
 	hostname        string
 	port            int
 	debug           bool
+	upstream_proxy  string
 )
 
 var error_prefix = color.RedString("[ERROR]")
@@ -101,10 +102,12 @@ func init() {
 	root_cmd.PersistentFlags().StringVar(&hostname, "hostname", "127.0.0.1", "代理服务器主机名")
 	root_cmd.PersistentFlags().IntVar(&port, "port", 2023, "代理服务器端口")
 	root_cmd.PersistentFlags().BoolVar(&debug, "debug", false, "是否开启调试")
+	root_cmd.PersistentFlags().StringVar(&upstream_proxy, "upstream-proxy", "", "上游代理地址（例如 http://127.0.0.1:1082）")
 
 	viper.BindPFlag("debug.error", root_cmd.PersistentFlags().Lookup("debug"))
 	viper.BindPFlag("proxy.hostname", root_cmd.PersistentFlags().Lookup("hostname"))
 	viper.BindPFlag("proxy.port", root_cmd.PersistentFlags().Lookup("port"))
+	viper.BindPFlag("proxy.upstreamProxy", root_cmd.PersistentFlags().Lookup("upstream-proxy"))
 }
 
 func Execute(cfg *config.Config) error {

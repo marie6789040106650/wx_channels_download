@@ -531,32 +531,16 @@ func (c *OfficialAccountClient) HandleFetchList(ctx *gin.Context) {
 			origin += fmt.Sprintf(":%d", c.APIServerPort)
 		}
 		// 3. msg api
-		{
-			u := url.URL{
-				Path: origin + "/api/mp/msg/list",
-			}
-			q := u.Query()
-			q.Set("biz", acct.Biz)
-			if token != "" {
-				q.Set("token", token)
-			}
-			u.RawQuery = q.Encode()
-			links = append(links, Link{Name: "msg_api", Uri: u.String()})
-		}
+		links = append(links, Link{
+			Name: "msg_api",
+			Uri:  officialAccountAPIURL(origin, "/api/mp/msg/list", acct.Biz, token),
+		})
 
 		// 4. article api
-		{
-			u := url.URL{
-				Path: origin + "/api/mp/article/list",
-			}
-			q := u.Query()
-			q.Set("biz", acct.Biz)
-			if token != "" {
-				q.Set("token", token)
-			}
-			u.RawQuery = q.Encode()
-			links = append(links, Link{Name: "article_api", Uri: u.String()})
-		}
+		links = append(links, Link{
+			Name: "article_api",
+			Uri:  officialAccountAPIURL(origin, "/api/mp/article/list", acct.Biz, token),
+		})
 
 		summary.Links = links
 
@@ -620,6 +604,20 @@ func (c *OfficialAccountClient) HandleFetchList(ctx *gin.Context) {
 		"page_size": pageSize,
 		"keyword":   keyword,
 	})
+}
+
+func officialAccountAPIURL(origin string, endpoint string, biz string, token string) string {
+	u, err := url.Parse(strings.TrimRight(origin, "/") + "/" + strings.TrimLeft(endpoint, "/"))
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	q.Set("biz", biz)
+	if token != "" {
+		q.Set("token", token)
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 func (c *OfficialAccountClient) HandleDelete(ctx *gin.Context) {

@@ -1,6 +1,7 @@
 package interceptor
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,16 +18,18 @@ import (
 )
 
 type Interceptor struct {
-	Version           string
-	Debug             bool
-	Settings          *InterceptorConfig
-	Headers           map[string]string
-	Cert              *certificate.CertFileAndKeyFile
-	proxy             proxy.InnerProxy
-	PostPlugins       []interface{}  // echo 的插件，将在 echo 初始化后传给 echo
-	FrontendVariables map[string]any // 前端额外的全局变量
-	log               *zerolog.Logger
-	OnCookies         func(url string, cookies []*http.Cookie) // 捕获到 cookie 时的回调
+	Version               string
+	Debug                 bool
+	Settings              *InterceptorConfig
+	Headers               map[string]string
+	Cert                  *certificate.CertFileAndKeyFile
+	proxy                 proxy.InnerProxy
+	PostPlugins           []interface{}  // echo 的插件，将在 echo 初始化后传给 echo
+	FrontendVariables     map[string]any // 前端额外的全局变量
+	log                   *zerolog.Logger
+	OnCookies             func(url string, cookies []*http.Cookie) // 捕获到 cookie 时的回调
+	previousSystemProxy   *system.ProxySettings
+	systemProxyConfigured bool
 }
 
 func NewInterceptor(cfg *InterceptorConfig, cert *certificate.CertFileAndKeyFile) *Interceptor {
@@ -99,13 +102,22 @@ func (c *Interceptor) Start() error {
 		}
 	}
 	if !buildtags.UsingSunnyNet && c.Settings.ProxySetSystem && !c.Settings.ProxyTun {
-		if err := system.EnableProxy(system.ProxySettings{
+		proxySettings := system.ProxySettings{
 			Device:   c.Settings.ProxyDevice,
 			Hostname: c.Settings.ProxyServerHostname,
 			Port:     strconv.Itoa(c.Settings.ProxyServerPort),
-		}); err != nil {
+		}
+		previous, err := system.FetchCurProxy(system.ProxySettings{
+			Device: c.Settings.ProxyDevice,
+		})
+		if err != nil {
+			return fmt.Errorf("读取当前系统代理失败: %v", err)
+		}
+		if err := system.EnableProxy(proxySettings); err != nil {
 			return fmt.Errorf("设置代理失败: %v", err)
 		}
+		c.previousSystemProxy = previous
+		c.systemProxyConfigured = true
 	}
 	if err := client.Start(c.Settings.ProxyServerPort); err != nil {
 		return err
@@ -114,23 +126,31 @@ func (c *Interceptor) Start() error {
 }
 
 func (c *Interceptor) Stop() error {
-	if !buildtags.UsingSunnyNet && c.Settings.ProxySetSystem && !c.Settings.ProxyTun {
+	var stopErrors []error
+	if !buildtags.UsingSunnyNet && c.systemProxyConfigured {
 		arg := system.ProxySettings{
 			Device:   c.Settings.ProxyDevice,
 			Hostname: c.Settings.ProxyServerHostname,
 			Port:     strconv.Itoa(c.Settings.ProxyServerPort),
 		}
-		err := system.DisableProxy(arg)
+		var err error
+		if c.previousSystemProxy == nil {
+			err = system.DisableProxy(arg)
+		} else {
+			err = system.EnableProxy(*c.previousSystemProxy)
+		}
 		if err != nil {
-			return fmt.Errorf("关闭系统代理失败: %v", err)
+			stopErrors = append(stopErrors, fmt.Errorf("恢复系统代理失败: %v", err))
+		} else {
+			c.systemProxyConfigured = false
 		}
 	}
 	if c.proxy != nil {
 		if err := c.proxy.Close(); err != nil {
-			return fmt.Errorf("关闭代理服务失败: %v", err)
+			stopErrors = append(stopErrors, fmt.Errorf("关闭代理服务失败: %v", err))
 		}
 	}
-	return nil
+	return errors.Join(stopErrors...)
 }
 
 func (c *Interceptor) SetVersion(v string) {

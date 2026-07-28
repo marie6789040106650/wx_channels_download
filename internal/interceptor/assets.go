@@ -38,8 +38,8 @@ type ChannelInjectedFiles struct {
 	JSEnvMock               []byte
 	JSTimeless              []byte
 	JSTimelessUtils         []byte
-	CSSTimelessShadcn       []byte
-	JSTimelessShadcn        []byte
+	CSSTimelessWeUI         []byte
+	JSTimelessWeUI          []byte
 	JSTimelessDOM           []byte
 	JSTimelessWeb           []byte
 	CSSComponents           []byte
@@ -187,7 +187,7 @@ func AppendSharedLibAssets(b *strings.Builder, baseURL string, version string, s
 	)
 }
 
-func AppendSharedLibAssetsWithInlineShadcnCSS(b *strings.Builder, baseURL string, version string, scriptAttr string, styleAttr string, shadcnCSS []byte) {
+func AppendSharedLibAssetsWithInlineWeUICSS(b *strings.Builder, baseURL string, version string, scriptAttr string, styleAttr string, weuiCSS []byte) {
 	AppendScriptSrcs(
 		b,
 		scriptAttr,
@@ -195,9 +195,9 @@ func AppendSharedLibAssetsWithInlineShadcnCSS(b *strings.Builder, baseURL string
 		ChannelLibAssetURL(baseURL, version, "timeless/0.28.0/timeless.umd.min.js"),
 		ChannelLibAssetURL(baseURL, version, "timeless/0.28.0/timeless.utils.umd.min.js"),
 	)
-	if len(shadcnCSS) > 0 {
-		shadcnCSS = ChannelStaticAssetResponseData("timeless.weui.css", shadcnCSS)
-		AppendInlineStyle(b, styleAttr, string(shadcnCSS))
+	if len(weuiCSS) > 0 {
+		weuiCSS = ChannelStaticAssetResponseData("timeless.weui.css", weuiCSS)
+		AppendInlineStyle(b, styleAttr, string(weuiCSS))
 	} else {
 		AppendStylesheetHrefs(b, styleAttr, ChannelLibAssetURL(baseURL, version, "timeless/0.28.0/timeless.weui.css"))
 	}
@@ -255,7 +255,7 @@ func MockChannelStaticAsset(ctx proxy.Context, pathname string, files *ChannelIn
 }
 
 func ChannelStaticAssetResponseData(rel string, data []byte) []byte {
-	if strings.HasSuffix(rel, "timeless.shadcn.css") {
+	if strings.HasSuffix(rel, "timeless.weui.css") {
 		return []byte(stripTopLevelCascadeLayers(string(data)))
 	}
 	return data
@@ -442,10 +442,10 @@ func ChannelStaticAssetETag(data []byte) string {
 
 func NewChannelInjectedFiles(injectDir string) *ChannelInjectedFiles {
 	var files *ChannelInjectedFiles
-	if rootFS := embeddedRootFS(); rootFS != nil {
+	if injectDir == "" && embeddedRootFS() != nil {
 		files = &ChannelInjectedFiles{
 			InjectDir: "(embedded)",
-			RootFS:    rootFS,
+			RootFS:    embeddedRootFS(),
 			LibFS:     embeddedLibFS(),
 			SrcFS:     embeddedSrcFS(),
 		}
@@ -472,8 +472,8 @@ func NewChannelInjectedFiles(injectDir string) *ChannelInjectedFiles {
 	files.JSGetFeedInfo = files.readLib("getFeedInfo.js")
 	files.JSTimeless = files.readLib("timeless/0.28.0/timeless.umd.min.js")
 	files.JSTimelessUtils = files.readLib("timeless/0.28.0/timeless.utils.umd.min.js")
-	files.CSSTimelessShadcn = files.readLib("timeless/0.28.0/timeless.weui.css")
-	files.JSTimelessShadcn = files.readLib("timeless/0.28.0/timeless.weui.umd.min.js")
+	files.CSSTimelessWeUI = files.readLib("timeless/0.28.0/timeless.weui.css")
+	files.JSTimelessWeUI = files.readLib("timeless/0.28.0/timeless.weui.umd.min.js")
 	files.JSTimelessDOM = files.readLib("timeless/0.28.0/timeless.dom.umd.min.js")
 	files.JSTimelessWeb = files.readLib("timeless/0.28.0/timeless.web.umd.min.js")
 	files.CSSComponents = files.readSrc("components.css")
