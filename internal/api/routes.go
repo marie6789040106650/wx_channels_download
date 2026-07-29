@@ -53,6 +53,7 @@ func (c *APIClient) SetupRoutes() {
 		c.engine.POST("/api/open_download_dir", c.handleOpenDownloadDir)
 		c.engine.POST("/api/open_wechat", c.handleOpenWeChat)
 		c.engine.GET("/api/wechat/proxy_assist/status", c.handleWeChatProxyStatus)
+		c.engine.POST("/api/wechat/proxy_assist/configure", c.handleConfigureWeChatProxy)
 	}
 	// 下载任务接口
 	c.engine.GET("/ws/downloader", c.downloader_ws.HandleDownloaderWebsocket)

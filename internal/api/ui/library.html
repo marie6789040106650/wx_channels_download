@@ -52,8 +52,12 @@
             <button class="proxy-assist-close" id="wechat-proxy-close" type="button" aria-label="关闭">×</button>
           </div>
           <p class="proxy-assist-copy">
-            工作台会自动打开微信并检查真实流量。若微信尚未使用下载器代理，只需在登录页右上角齿轮中填写以下内容；不需要修改 Shadowrocket。
+            工作台会自动打开微信并检查真实流量。支持的微信版本可由你确认后自动填写并保存；其他情况仍可按下方步骤手动设置。不需要修改 Shadowrocket。
           </p>
+          <div class="proxy-assist-action">
+            <button class="primary-button" id="wechat-proxy-configure" type="button" disabled>正在检查自动配置能力…</button>
+            <span id="wechat-proxy-automation-note">只会填写本机地址和端口，账号、密码保持空白。</span>
+          </div>
           <div class="proxy-endpoint-grid">
             <div>
               <span>地址</span>

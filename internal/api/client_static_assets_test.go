@@ -125,7 +125,8 @@ func TestAPIClientServesLibraryPageAtRoot(t *testing.T) {
 		t.Fatalf("body = %q, want WeChat capture handoff", body)
 	}
 	if !strings.Contains(body, `id="wechat-proxy-assist"`) ||
-		!strings.Contains(body, `id="wechat-proxy-button"`) {
+		!strings.Contains(body, `id="wechat-proxy-button"`) ||
+		!strings.Contains(body, `id="wechat-proxy-configure"`) {
 		t.Fatalf("body = %q, want WeChat proxy connection assistant", body)
 	}
 }
@@ -165,6 +166,9 @@ func TestAPIClientServesLibraryAssets(t *testing.T) {
 	}
 	if !strings.Contains(js.Body.String(), "/api/wechat/proxy_assist/status") {
 		t.Fatal("library js is missing WeChat proxy evidence polling")
+	}
+	if !strings.Contains(js.Body.String(), "/api/wechat/proxy_assist/configure") {
+		t.Fatal("library js is missing explicit WeChat proxy configuration")
 	}
 }
 func withTestChannelAssets(t *testing.T, assets map[string]string) {

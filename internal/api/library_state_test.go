@@ -29,8 +29,12 @@ func loadLibraryStateRuntime(t *testing.T) *goja.Runtime {
     mpCaptureTimeoutMessage,
     proxyTargetTotals,
     proxyAssistProgress,
+    weChatProxyAutomationMessage,
     isCurrentWeChatProxyAssist,
+    isCurrentWeChatProxyConfigure,
+    canWeChatProxyPollUpdate,
     stopWeChatProxyAssist,
+    consumeWeChatProxyRepairOffer,
   };
 })();`
 	source := strings.Replace(string(script), trailer, replacement, 1)
@@ -202,6 +206,12 @@ func TestLibraryProxyAssistRequiresFreshEvidence(t *testing.T) {
 		if (api.proxyAssistProgress(noChange, baseline).state !== "waiting") {
 			throw new Error("stale counters were treated as fresh connection evidence");
 		}
+		api.state.wechatProxyConfigurationSaved = true;
+		const savedWaiting = api.proxyAssistProgress(noChange, baseline);
+		if (savedWaiting.state !== "waiting" || !savedWaiting.message.includes("已保存并已进入微信")) {
+			throw new Error("saved proxy state was overwritten by the next idle poll");
+		}
+		api.state.wechatProxyConfigurationSaved = false;
 
 		const genericTraffic = JSON.parse(JSON.stringify(baseline));
 		genericTraffic.diagnostics.proxyRequests += 1;
@@ -226,11 +236,98 @@ func TestLibraryProxyAssistRequiresFreshEvidence(t *testing.T) {
 		if (api.proxyAssistProgress(frontend, baseline).state !== "ready") {
 			throw new Error("live injected frontend connection was not accepted");
 		}
+		const existingFrontendBaseline = JSON.parse(JSON.stringify(frontend));
+		if (api.proxyAssistProgress(frontend, existingFrontendBaseline).state !== "waiting") {
+			throw new Error("pre-existing frontend state was treated as fresh connection evidence");
+		}
 
 		const restarted = JSON.parse(JSON.stringify(baseline));
 		restarted.diagnostics.startedAt = "new-process";
 		if (api.proxyAssistProgress(restarted, baseline).state !== "restarted") {
 			throw new Error("proxy process restart did not invalidate the baseline");
+		}
+	`)
+}
+
+func TestLibraryProxyConfigureOwnershipAndCloseSafety(t *testing.T) {
+	vm := loadLibraryStateRuntime(t)
+	runLibraryStateAssertion(t, vm, `
+		api.el["wechat-proxy-button"] = { disabled: true };
+		api.el["wechat-proxy-assist"] = { hidden: false };
+		api.state.wechatProxyAssistStartedAt = 123;
+		api.state.wechatProxyConfigureActive = true;
+		api.state.wechatProxyConfigureRequestID = 7;
+		const generation = api.state.wechatProxyAssistGeneration;
+		if (!api.isCurrentWeChatProxyConfigure(generation, 7) ||
+		    api.isCurrentWeChatProxyConfigure(generation, 6)) {
+			throw new Error("configure request ownership was not enforced");
+		}
+
+		const stopped = api.stopWeChatProxyAssist(true);
+		if (stopped !== false ||
+		    !api.state.wechatProxyConfigureActive ||
+		    api.state.wechatProxyAssistStartedAt !== 123 ||
+		    api.state.wechatProxyAssistGeneration !== generation ||
+		    api.state.wechatProxyConfigureRequestID !== 7) {
+			throw new Error("closing the panel cancelled an active backend operation");
+		}
+		if (!api.el["wechat-proxy-assist"].hidden) {
+			throw new Error("active operation panel did not hide");
+		}
+
+		api.state.wechatProxyConfigureActive = false;
+		api.stopWeChatProxyAssist(false);
+		if (api.isCurrentWeChatProxyConfigure(generation, 7) ||
+		    api.state.wechatProxyConfigureRequestID !== 8) {
+			throw new Error("completed operation was not invalidated on stop");
+		}
+	`)
+}
+
+func TestLibraryProxyRepairOfferIsConsumedOnce(t *testing.T) {
+	vm := loadLibraryStateRuntime(t)
+	runLibraryStateAssertion(t, vm, `
+		api.state.wechatProxyRepairOffered = true;
+		if (api.consumeWeChatProxyRepairOffer() !== true) {
+			throw new Error("explicit repair offer was not used");
+		}
+		if (api.state.wechatProxyRepairOffered ||
+		    api.consumeWeChatProxyRepairOffer() !== false) {
+			throw new Error("repair offer remained available after one request");
+		}
+		api.state.wechatProxyRepairOffered = true;
+		if (api.consumeWeChatProxyRepairOffer() !== true) {
+			throw new Error("a newly offered explicit repair was not accepted");
+		}
+	`)
+}
+
+func TestLibraryCriticalProxyErrorCannotBeTreatedAsReady(t *testing.T) {
+	vm := loadLibraryStateRuntime(t)
+	runLibraryStateAssertion(t, vm, `
+		api.state.wechatProxyAssistStartedAt = 123;
+		api.state.wechatProxyCriticalStatusPinned = true;
+		api.state.wechatProxyStatusPinned = true;
+		const baseline = { frontend: { any: false } };
+		const current = { frontend: { any: true } };
+		if (api.proxyAssistProgress(current, baseline).state !== "ready") {
+			throw new Error("test fixture must contain fresh frontend evidence");
+		}
+		if (!api.state.wechatProxyCriticalStatusPinned ||
+		    !api.state.wechatProxyStatusPinned) {
+			throw new Error("critical configuration error pin was lost");
+		}
+		if (api.canWeChatProxyPollUpdate()) {
+			throw new Error("polling could overwrite a critical configuration error");
+		}
+		api.state.wechatProxyCriticalStatusPinned = false;
+		api.state.wechatProxyConfigureActive = true;
+		if (api.canWeChatProxyPollUpdate()) {
+			throw new Error("polling could mark ready during active configuration");
+		}
+		api.state.wechatProxyConfigureActive = false;
+		if (!api.canWeChatProxyPollUpdate()) {
+			throw new Error("polling did not resume after the operation completed");
 		}
 	`)
 }
@@ -261,6 +358,26 @@ func TestLibraryProxyAssistGenerationRejectsCancelledPolling(t *testing.T) {
 		if (api.el["wechat-proxy-button"].disabled ||
 		    !api.el["wechat-proxy-assist"].hidden) {
 			throw new Error("cancelled proxy check did not restore the controls");
+		}
+	`)
+}
+
+func TestLibraryProxyAutomationMessagesDoNotOverstateSuccess(t *testing.T) {
+	vm := loadLibraryStateRuntime(t)
+	runLibraryStateAssertion(t, vm, `
+		const conflict = api.weChatProxyAutomationMessage({
+			outcome: "existing_configuration_conflict"
+		});
+		if (!conflict.includes("不会覆盖") && !conflict.includes("已停止")) {
+			throw new Error("proxy conflict did not explain the fail-closed behavior");
+		}
+		const changed = api.weChatProxyAutomationMessage({ outcome: "ui_changed" });
+		if (!changed.includes("没有执行保存")) {
+			throw new Error("UI mismatch was described as a saved configuration");
+		}
+		const unknown = api.weChatProxyAutomationMessage({ outcome: "interaction_failed" });
+		if (unknown.includes("已保存") || unknown.includes("配置成功")) {
+			throw new Error("failed automation overstated success");
 		}
 	`)
 }

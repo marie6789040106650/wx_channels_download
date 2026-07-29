@@ -35,6 +35,13 @@
     wechatProxyAssistAttempt: 0,
     wechatProxyAssistGeneration: 0,
     wechatProxyAssistBaseline: null,
+    wechatProxyConfigureActive: false,
+    wechatProxyConfigureRequestID: 0,
+    wechatProxyConfigurationSaved: false,
+    wechatProxyAutomation: null,
+    wechatProxyRepairOffered: false,
+    wechatProxyStatusPinned: false,
+    wechatProxyCriticalStatusPinned: false,
   };
 
   const el = {};
@@ -55,7 +62,8 @@
       "wechat-proxy-button", "wechat-proxy-assist", "wechat-proxy-close",
       "wechat-proxy-address", "wechat-proxy-port",
       "wechat-proxy-copy-address", "wechat-proxy-copy-port",
-      "wechat-proxy-status",
+      "wechat-proxy-status", "wechat-proxy-configure",
+      "wechat-proxy-automation-note",
       "channel-search-form", "channel-search", "channel-list",
       "channel-empty", "selected-avatar",
       "selected-title", "selected-subtitle", "download-selected", "selected-count",
@@ -483,7 +491,9 @@
   }
 
   function proxyAssistProgress(current, baseline) {
-    if (current && current.frontend && current.frontend.any) {
+    if (baseline &&
+        current && current.frontend && current.frontend.any &&
+        !(baseline.frontend && baseline.frontend.any)) {
       return {
         state: "ready",
         message: "已检测到真实微信页面连接，工作台会自动继续。",
@@ -532,7 +542,9 @@
     }
     return {
       state: "waiting",
-      message: "尚未观察到本次微信目标页面流量，请按上方步骤设置后打开目标页面。",
+      message: state.wechatProxyConfigurationSaved
+        ? "微信代理已保存并已进入微信。请打开视频号页面或公众号文章；工作台正在等待真实流量。"
+        : "尚未观察到本次微信目标页面流量，请按上方步骤设置后打开目标页面。",
     };
   }
 
@@ -547,7 +559,35 @@
     if (status.port) el["wechat-proxy-port"].textContent = status.port;
   }
 
+  function updateWeChatProxyAutomation(capability) {
+    state.wechatProxyAutomation = capability || null;
+    const button = el["wechat-proxy-configure"];
+    const note = el["wechat-proxy-automation-note"];
+    if (!button || !note || state.wechatProxyConfigureActive) return;
+    if (capability && capability.supported && capability.version_supported) {
+      button.disabled = false;
+      button.textContent = state.wechatProxyRepairOffered
+        ? "已确认连接失败：重启后重新配置"
+        : capability.accessibility_trusted
+          ? "自动配置并进入微信"
+          : "授权、配置并进入微信";
+      note.textContent = state.wechatProxyRepairOffered
+        ? "只有点击左侧明确修复操作，才会正常退出微信并最多重启一次。"
+        : `已识别微信 ${capability.wechat_version || ""}（${capability.wechat_build || ""}）；只填写本机地址和端口。已进入微信时不会自动重启。`;
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "此版本暂不支持自动配置";
+    note.textContent = "当前界面未通过严格验证，请使用下方地址和端口手动设置。";
+  }
+
   function stopWeChatProxyAssist(hide = false) {
+    if (state.wechatProxyConfigureActive) {
+      if (hide && el["wechat-proxy-assist"]) {
+        el["wechat-proxy-assist"].hidden = true;
+      }
+      return false;
+    }
     if (state.wechatProxyAssistTimer) {
       window.clearTimeout(state.wechatProxyAssistTimer);
     }
@@ -555,9 +595,17 @@
     state.wechatProxyAssistStartedAt = 0;
     state.wechatProxyAssistAttempt = 0;
     state.wechatProxyAssistBaseline = null;
+    state.wechatProxyConfigureActive = false;
+    state.wechatProxyConfigurationSaved = false;
+    state.wechatProxyRepairOffered = false;
+    state.wechatProxyStatusPinned = false;
+    state.wechatProxyCriticalStatusPinned = false;
     state.wechatProxyAssistGeneration += 1;
+    state.wechatProxyConfigureRequestID += 1;
     if (el["wechat-proxy-button"]) el["wechat-proxy-button"].disabled = false;
+    updateWeChatProxyAutomation(state.wechatProxyAutomation);
     if (hide && el["wechat-proxy-assist"]) el["wechat-proxy-assist"].hidden = true;
+    return true;
   }
 
   function isCurrentWeChatProxyAssist(generation) {
@@ -565,8 +613,22 @@
       state.wechatProxyAssistGeneration === generation;
   }
 
+  function isCurrentWeChatProxyConfigure(generation, requestID) {
+    return state.wechatProxyConfigureActive &&
+      isCurrentWeChatProxyAssist(generation) &&
+      state.wechatProxyConfigureRequestID === requestID;
+  }
+
+  function canWeChatProxyPollUpdate() {
+    return !state.wechatProxyConfigureActive &&
+      !state.wechatProxyCriticalStatusPinned;
+  }
+
   function finishWeChatProxyAssist(generation, message) {
     if (!isCurrentWeChatProxyAssist(generation)) return;
+    state.wechatProxyRepairOffered = false;
+    state.wechatProxyStatusPinned = false;
+    state.wechatProxyCriticalStatusPinned = false;
     setWeChatProxyStatus(message, "ready");
     el["wechat-proxy-button"].textContent = "微信已连接";
     toast("微信代理连接已确认");
@@ -596,23 +658,33 @@
       const status = await request("/api/wechat/proxy_assist/status");
       if (!isCurrentWeChatProxyAssist(generation)) return;
       updateWeChatProxyEndpoint(status);
+      updateWeChatProxyAutomation(status.automation);
+      if (!canWeChatProxyPollUpdate()) return;
       if (!state.wechatProxyAssistBaseline) {
         state.wechatProxyAssistBaseline = status;
       }
       const progress = proxyAssistProgress(status, state.wechatProxyAssistBaseline);
       if (progress.state === "restarted") {
         state.wechatProxyAssistBaseline = status;
-        setWeChatProxyStatus(progress.message);
-      } else if (progress.state === "ready") {
+        if (!state.wechatProxyCriticalStatusPinned) {
+          setWeChatProxyStatus(progress.message);
+        }
+      } else if (progress.state === "ready" && !state.wechatProxyCriticalStatusPinned) {
         finishWeChatProxyAssist(generation, progress.message);
         return;
-      } else {
+      } else if (!state.wechatProxyStatusPinned &&
+          !state.wechatProxyCriticalStatusPinned) {
         setWeChatProxyStatus(progress.message, progress.state);
       }
     } catch (error) {
       if (!isCurrentWeChatProxyAssist(generation)) return;
-      setWeChatProxyStatus("暂时无法读取下载器连接状态，稍后自动重试。", "error");
+      if (!canWeChatProxyPollUpdate()) return;
+      if (!state.wechatProxyStatusPinned &&
+          !state.wechatProxyCriticalStatusPinned) {
+        setWeChatProxyStatus("暂时无法读取下载器连接状态，稍后自动重试。", "error");
+      }
     }
+    if (state.wechatProxyCriticalStatusPinned) return;
     if (Date.now() - state.wechatProxyAssistStartedAt >= wechatProxyAssistTimeout) {
       setWeChatProxyStatus(
         "等待已结束，但尚未观察到微信目标页面流量。请确认地址和端口，并打开视频号页面或公众号文章。",
@@ -641,6 +713,7 @@
       initialStatus = await request("/api/wechat/proxy_assist/status");
       if (!isCurrentWeChatProxyAssist(generation)) return false;
       updateWeChatProxyEndpoint(initialStatus);
+      updateWeChatProxyAutomation(initialStatus.automation);
       state.wechatProxyAssistBaseline = initialStatus;
       const progress = proxyAssistProgress(initialStatus, initialStatus);
       if (progress.state === "ready" && !options.alwaysOpen) {
@@ -674,6 +747,130 @@
     );
     scheduleWeChatProxyAssistPoll(generation);
     return true;
+  }
+
+  function weChatProxyAutomationMessage(result) {
+    switch (result && result.outcome) {
+      case "permission_required":
+        return "请在已打开的 macOS 设置中允许本程序使用辅助功能，然后点击“授权后重试”。";
+      case "busy":
+        return "另一项微信操作正在进行，请稍后重试。";
+      case "existing_configuration_conflict":
+        return "微信已启用另一组代理。为避免覆盖现有设置，自动配置已停止；请手动确认。";
+      case "credentials_present":
+        return "检测到代理账号信息。自动配置不会读取或覆盖账号、密码，请手动确认。";
+      case "configured_saved_entry_unconfirmed":
+        return "微信代理已经保存，但无法确认已进入主界面。请查看微信当前状态；再次点击可安全重试。";
+      case "unsupported":
+        return "当前微信版本或本机环境尚未通过自动配置验证，请使用下方步骤手动设置。";
+      case "ui_changed":
+        return "当前微信页面与已验证界面不一致，没有执行保存；请回到微信登录页后重试。";
+      case "rollback_failed":
+        return "自动配置未完成，且无法确认已恢复原状态。请在微信代理页面手动检查后再继续。";
+      case "already_entered":
+        return "微信已经进入主界面，普通检查不会重启。请先打开目标页面；只有确认页面无法连接时，才使用连接修复。";
+      default:
+        return "自动配置未完成，也没有把它记为成功。请回到微信登录页后重试或手动设置。";
+    }
+  }
+
+  function consumeWeChatProxyRepairOffer() {
+    const repairConnection = state.wechatProxyRepairOffered === true;
+    state.wechatProxyRepairOffered = false;
+    return repairConnection;
+  }
+
+  async function configureCurrentWeChatProxy() {
+    if (state.wechatProxyConfigureActive) return;
+    if (!state.wechatProxyAssistStartedAt) {
+      const started = await startWeChatProxyAssist({ alwaysOpen: true });
+      if (!started || !state.wechatProxyAssistStartedAt) return;
+    }
+    const generation = state.wechatProxyAssistGeneration;
+    const repairConnection = consumeWeChatProxyRepairOffer();
+    const requestID = state.wechatProxyConfigureRequestID + 1;
+    state.wechatProxyConfigureRequestID = requestID;
+    state.wechatProxyConfigureActive = true;
+    state.wechatProxyConfigurationSaved = false;
+    state.wechatProxyStatusPinned = false;
+    state.wechatProxyCriticalStatusPinned = false;
+    if (state.wechatProxyAssistTimer) {
+      window.clearTimeout(state.wechatProxyAssistTimer);
+      state.wechatProxyAssistTimer = 0;
+    }
+    el["wechat-proxy-configure"].disabled = true;
+    el["wechat-proxy-configure"].textContent = repairConnection ? "正在修复连接…" : "正在配置…";
+    setWeChatProxyStatus(
+      repairConnection
+        ? "正在正常退出微信、重新打开登录页并配置代理；本次最多重启一次。"
+        : "正在核对微信版本、页面和按钮；只会对已验证界面执行一次操作。",
+    );
+    try {
+      const automationResult = await request("/api/wechat/proxy_assist/configure", {
+        method: "POST",
+        body: JSON.stringify({ repair_connection: repairConnection }),
+      });
+      if (!isCurrentWeChatProxyConfigure(generation, requestID)) return;
+      if (automationResult.outcome === "configured_saved_and_entered" &&
+          automationResult.checkbox_confirmed &&
+          automationResult.address_confirmed &&
+          automationResult.port_confirmed &&
+          automationResult.page_dismissed &&
+          automationResult.entry_confirmed) {
+        let postConfigurationBaseline = null;
+        try {
+          postConfigurationBaseline = await request("/api/wechat/proxy_assist/status");
+        } catch (error) {
+          // The next successful poll establishes a post-configuration baseline.
+        }
+        if (!isCurrentWeChatProxyConfigure(generation, requestID)) return;
+        if (postConfigurationBaseline) {
+          updateWeChatProxyEndpoint(postConfigurationBaseline);
+          state.wechatProxyAutomation = postConfigurationBaseline.automation || null;
+        }
+        state.wechatProxyAssistBaseline = postConfigurationBaseline;
+        state.wechatProxyAssistStartedAt = Date.now();
+        state.wechatProxyAssistAttempt = 0;
+        state.wechatProxyConfigurationSaved = true;
+        state.wechatProxyRepairOffered = false;
+        state.wechatProxyStatusPinned = false;
+        state.wechatProxyCriticalStatusPinned = false;
+        setWeChatProxyStatus(
+          automationResult.session_restarted
+            ? "微信已优雅重启，代理已重新保存并进入主界面。请打开视频号页面或公众号文章；工作台会继续等待真实流量。"
+            : "微信代理已保存并进入主界面。请打开视频号页面或公众号文章；工作台会继续等待真实流量。",
+          "traffic",
+        );
+        toast("微信代理已保存并进入微信");
+      } else if (automationResult.outcome === "already_entered") {
+        state.wechatProxyRepairOffered = true;
+        state.wechatProxyStatusPinned = true;
+        state.wechatProxyCriticalStatusPinned = false;
+        setWeChatProxyStatus(weChatProxyAutomationMessage(automationResult), "traffic");
+      } else {
+        state.wechatProxyStatusPinned = true;
+        state.wechatProxyCriticalStatusPinned = true;
+        setWeChatProxyStatus(weChatProxyAutomationMessage(automationResult), "error");
+      }
+    } catch (error) {
+      if (!isCurrentWeChatProxyConfigure(generation, requestID)) return;
+      state.wechatProxyStatusPinned = true;
+      state.wechatProxyCriticalStatusPinned = true;
+      setWeChatProxyStatus(`自动配置请求失败：${friendlyError(error)}`, "error");
+    } finally {
+      if (!isCurrentWeChatProxyConfigure(generation, requestID)) return;
+      state.wechatProxyConfigureActive = false;
+      updateWeChatProxyAutomation(state.wechatProxyAutomation);
+      if (el["wechat-proxy-configure"].disabled) {
+        el["wechat-proxy-configure"].textContent = "请按下方步骤手动设置";
+      } else if (el["wechat-proxy-status"].classList.contains("error")) {
+        el["wechat-proxy-configure"].textContent = "重试自动配置";
+      }
+      if (!state.wechatProxyCriticalStatusPinned &&
+          !state.wechatProxyAssistTimer) {
+        scheduleWeChatProxyAssistPoll(generation);
+      }
+    }
   }
 
   async function copyWeChatProxyValue(elementID, label) {
@@ -1280,6 +1477,7 @@
     el["open-wechat-button"].addEventListener("click", openWeChatForAccountSearch);
     el["wechat-proxy-button"].addEventListener("click", () => startWeChatProxyAssist());
     el["wechat-proxy-close"].addEventListener("click", () => stopWeChatProxyAssist(true));
+    el["wechat-proxy-configure"].addEventListener("click", configureCurrentWeChatProxy);
     el["wechat-proxy-copy-address"].addEventListener("click", () =>
       copyWeChatProxyValue("wechat-proxy-address", "地址"));
     el["wechat-proxy-copy-port"].addEventListener("click", () =>

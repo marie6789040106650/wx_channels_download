@@ -14,6 +14,7 @@ var (
 	ErrOpenWeChatUnsupported = errors.New("opening WeChat is unsupported on this operating system")
 	ErrWeChatNotInstalled    = errors.New("WeChat.app is not installed")
 	ErrOpenWeChatFailed      = errors.New("failed to open WeChat.app")
+	ErrWeChatBusy            = errors.New("another WeChat action is already active")
 
 	weChatGOOS    = runtime.GOOS
 	weChatStat    = os.Stat
@@ -40,6 +41,14 @@ func checkWeChatAvailable() error {
 // error means the macOS open command completed successfully, not that a
 // particular in-app page was reached.
 func OpenWeChat() error {
+	if !weChatActionMu.TryLock() {
+		return ErrWeChatBusy
+	}
+	defer weChatActionMu.Unlock()
+	return openWeChatUnlocked()
+}
+
+func openWeChatUnlocked() error {
 	if err := checkWeChatAvailable(); err != nil {
 		return err
 	}

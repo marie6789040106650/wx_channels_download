@@ -26,6 +26,22 @@ func withOpenWeChatHooks(t *testing.T, available bool, open func() error) {
 	})
 }
 
+func withWeChatProxyAutomationHooks(
+	t *testing.T,
+	status func() system.WeChatProxyAutomationCapability,
+	configure func(system.WeChatProxySettings) system.WeChatProxyAutomationResult,
+) {
+	t.Helper()
+	oldStatus := weChatProxyAutomationStatus
+	oldConfigure := configureWeChatProxy
+	weChatProxyAutomationStatus = status
+	configureWeChatProxy = configure
+	t.Cleanup(func() {
+		weChatProxyAutomationStatus = oldStatus
+		configureWeChatProxy = oldConfigure
+	})
+}
+
 func newOpenWeChatTestClient() *APIClient {
 	gin.SetMode(gin.TestMode)
 	client := &APIClient{
@@ -57,7 +73,27 @@ func performLocalAPIRequest(
 	origin string,
 	fetchSite string,
 ) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, "http://127.0.0.1:2022"+path, strings.NewReader("{}"))
+	return performLocalAPIRequestWithBody(
+		client,
+		method,
+		path,
+		remoteAddress,
+		origin,
+		fetchSite,
+		"{}",
+	)
+}
+
+func performLocalAPIRequestWithBody(
+	client *APIClient,
+	method string,
+	path string,
+	remoteAddress string,
+	origin string,
+	fetchSite string,
+	body string,
+) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "http://127.0.0.1:2022"+path, strings.NewReader(body))
 	req.RemoteAddr = remoteAddress
 	if origin != "" {
 		req.Header.Set("Origin", origin)
@@ -74,6 +110,7 @@ func newWeChatProxyStatusTestClient(endpoint string, diagnostics *interceptor.Di
 	client := newOpenWeChatTestClient()
 	client.SetWeChatProxyRuntime(endpoint, diagnostics)
 	client.engine.GET("/api/wechat/proxy_assist/status", client.handleWeChatProxyStatus)
+	client.engine.POST("/api/wechat/proxy_assist/configure", client.handleConfigureWeChatProxy)
 	return client
 }
 
@@ -223,6 +260,21 @@ func TestOpenWeChatAvailabilityRequiresLocalAPIHost(t *testing.T) {
 }
 
 func TestHandleWeChatProxyStatusReturnsRuntimeEvidence(t *testing.T) {
+	withWeChatProxyAutomationHooks(
+		t,
+		func() system.WeChatProxyAutomationCapability {
+			return system.WeChatProxyAutomationCapability{
+				Supported:            true,
+				AccessibilityTrusted: true,
+				WeChatVersion:        "4.1.12",
+				WeChatBuild:          "269341",
+				VersionSupported:     true,
+			}
+		},
+		func(system.WeChatProxySettings) system.WeChatProxyAutomationResult {
+			return system.WeChatProxyAutomationResult{}
+		},
+	)
 	diagnostics := interceptor.NewDiagnostics()
 	diagnostics.RecordProxyRequest()
 	diagnostics.RecordTargetRequest("channels.weixin.qq.com")
@@ -252,7 +304,8 @@ func TestHandleWeChatProxyStatusReturnsRuntimeEvidence(t *testing.T) {
 			Frontend struct {
 				Any bool `json:"any"`
 			} `json:"frontend"`
-			Diagnostics interceptor.DiagnosticsSnapshot `json:"diagnostics"`
+			Diagnostics interceptor.DiagnosticsSnapshot        `json:"diagnostics"`
+			Automation  system.WeChatProxyAutomationCapability `json:"automation"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
@@ -272,9 +325,121 @@ func TestHandleWeChatProxyStatusReturnsRuntimeEvidence(t *testing.T) {
 	if body.Data.Diagnostics.ProxyRequests != 1 {
 		t.Fatalf("proxy requests = %d, want 1", body.Data.Diagnostics.ProxyRequests)
 	}
+	if !body.Data.Automation.Supported ||
+		!body.Data.Automation.AccessibilityTrusted ||
+		!body.Data.Automation.VersionSupported ||
+		body.Data.Automation.WeChatVersion != "4.1.12" ||
+		body.Data.Automation.WeChatBuild != "269341" {
+		t.Fatalf("automation = %#v", body.Data.Automation)
+	}
 	channels := body.Data.Diagnostics.Targets["channels"]
 	if channels.Requests != 1 || channels.HTMLInjections != 1 {
 		t.Fatalf("channels diagnostics = %#v", channels)
+	}
+}
+
+func TestHandleConfigureWeChatProxyDerivesEndpointAndRequiresStrictLocalOrigin(t *testing.T) {
+	var calls int
+	var gotSettings system.WeChatProxySettings
+	withWeChatProxyAutomationHooks(
+		t,
+		func() system.WeChatProxyAutomationCapability {
+			return system.WeChatProxyAutomationCapability{}
+		},
+		func(settings system.WeChatProxySettings) system.WeChatProxyAutomationResult {
+			calls++
+			gotSettings = settings
+			return system.WeChatProxyAutomationResult{
+				Outcome:           system.WeChatProxyOutcomeConfigured,
+				Stage:             system.WeChatProxyStageCompleted,
+				CheckboxConfirmed: true,
+				AddressConfirmed:  true,
+				PortConfirmed:     true,
+				PageDismissed:     true,
+				EntryConfirmed:    true,
+			}
+		},
+	)
+	client := newWeChatProxyStatusTestClient("0.0.0.0:2023", interceptor.NewDiagnostics())
+
+	success := performLocalAPIRequest(
+		client,
+		http.MethodPost,
+		"/api/wechat/proxy_assist/configure",
+		"127.0.0.1:52345",
+		"http://127.0.0.1:2022",
+		"same-origin",
+	)
+	if success.Code != http.StatusOK {
+		t.Fatalf("success status = %d, want %d", success.Code, http.StatusOK)
+	}
+	if calls != 1 ||
+		gotSettings.Address != "127.0.0.1" ||
+		gotSettings.Port != "2023" ||
+		gotSettings.RepairConnection {
+		t.Fatalf("calls = %d, settings = %#v", calls, gotSettings)
+	}
+	bodyText := success.Body.String()
+	for _, forbidden := range []string{"password", "account", "coordinate", "ax_tree"} {
+		if strings.Contains(strings.ToLower(bodyText), forbidden) {
+			t.Fatalf("response exposed %q: %s", forbidden, bodyText)
+		}
+	}
+
+	repair := performLocalAPIRequestWithBody(
+		client,
+		http.MethodPost,
+		"/api/wechat/proxy_assist/configure",
+		"127.0.0.1:52345",
+		"http://127.0.0.1:2022",
+		"same-origin",
+		`{"repair_connection":true}`,
+	)
+	if repair.Code != http.StatusOK || calls != 2 || !gotSettings.RepairConnection {
+		t.Fatalf("repair status = %d, calls = %d, settings = %#v", repair.Code, calls, gotSettings)
+	}
+
+	for _, test := range []struct {
+		name      string
+		remote    string
+		origin    string
+		fetchSite string
+	}{
+		{
+			name:      "missing browser provenance",
+			remote:    "127.0.0.1:52345",
+			origin:    "",
+			fetchSite: "",
+		},
+		{
+			name:      "remote caller",
+			remote:    "192.0.2.10:52345",
+			origin:    "http://127.0.0.1:2022",
+			fetchSite: "same-origin",
+		},
+		{
+			name:      "cross site",
+			remote:    "127.0.0.1:52345",
+			origin:    "https://example.com",
+			fetchSite: "cross-site",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			resp := performLocalAPIRequest(
+				client,
+				http.MethodPost,
+				"/api/wechat/proxy_assist/configure",
+				test.remote,
+				test.origin,
+				test.fetchSite,
+			)
+			if resp.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want %d", resp.Code, http.StatusForbidden)
+			}
+		})
+	}
+	if calls != 2 {
+		t.Fatalf("configure calls after rejected requests = %d, want 2", calls)
 	}
 }
 

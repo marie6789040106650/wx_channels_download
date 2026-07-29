@@ -879,6 +879,25 @@ input[type="checkbox"] {
   margin: 16px 0;
 }
 
+.proxy-assist-action {
+  margin: 0 0 14px;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.proxy-assist-action .primary-button {
+  min-height: 40px;
+  padding: 0 16px;
+}
+
+.proxy-assist-action span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .proxy-endpoint-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -945,6 +964,12 @@ input[type="checkbox"] {
 @media (max-width: 1120px) {
   .content-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .proxy-assist-action {
+    grid-template-columns: 1fr;
   }
 }
 
