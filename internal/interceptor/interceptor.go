@@ -1,6 +1,7 @@
 package interceptor
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,9 +29,16 @@ type Interceptor struct {
 	FrontendVariables     map[string]any // 前端额外的全局变量
 	log                   *zerolog.Logger
 	OnCookies             func(url string, cookies []*http.Cookie) // 捕获到 cookie 时的回调
+	Diagnostics           *Diagnostics
 	previousSystemProxy   *system.ProxySettings
 	systemProxyConfigured bool
 }
+
+var (
+	fetchCurrentSystemProxy = system.FetchCurProxy
+	enableSystemProxy       = system.EnableProxy
+	disableSystemProxy      = system.DisableProxy
+)
 
 func NewInterceptor(cfg *InterceptorConfig, cert *certificate.CertFileAndKeyFile) *Interceptor {
 	log := zerolog.New(io.Discard).With().Timestamp().Str("component", "interceptor").Str("version", cfg.Version).Logger()
@@ -42,6 +50,7 @@ func NewInterceptor(cfg *InterceptorConfig, cert *certificate.CertFileAndKeyFile
 		Cert:              cert,
 		log:               &log,
 		proxy:             nil,
+		Diagnostics:       NewDiagnostics(),
 	}
 }
 
@@ -101,13 +110,24 @@ func (c *Interceptor) Start() error {
 			return fmt.Errorf("安装或更新本机证书失败: %v", err)
 		}
 	}
+	if err := client.Start(c.Settings.ProxyServerPort); err != nil {
+		closeErr := client.Close()
+		return errors.Join(err, closeErr)
+	}
+	return nil
+}
+
+// EnableSystemProxy changes the operating system proxy only after the local
+// listener is ready. Keeping this separate from Start prevents applications
+// from being pointed at a port that is not accepting connections yet.
+func (c *Interceptor) EnableSystemProxy() error {
 	if !buildtags.UsingSunnyNet && c.Settings.ProxySetSystem && !c.Settings.ProxyTun {
 		proxySettings := system.ProxySettings{
 			Device:   c.Settings.ProxyDevice,
 			Hostname: c.Settings.ProxyServerHostname,
 			Port:     strconv.Itoa(c.Settings.ProxyServerPort),
 		}
-		previous, err := system.FetchCurProxy(system.ProxySettings{
+		previous, err := fetchCurrentSystemProxy(system.ProxySettings{
 			Device: c.Settings.ProxyDevice,
 		})
 		if err != nil {
@@ -118,16 +138,16 @@ func (c *Interceptor) Start() error {
 		if sameProxyEndpoint(previous, &proxySettings) {
 			previous = nil
 		}
-		if err := system.EnableProxy(proxySettings); err != nil {
-			return fmt.Errorf("设置代理失败: %v", err)
-		}
+		// EnableProxy performs multiple operating-system changes and is not
+		// atomic on every platform. Establish the restore responsibility before
+		// the first change so a partial failure cannot leave a half-configured
+		// proxy behind.
 		c.previousSystemProxy = previous
 		c.systemProxyConfigured = true
-	}
-	if err := client.Start(c.Settings.ProxyServerPort); err != nil {
-		restoreErr := c.restoreSystemProxy()
-		closeErr := client.Close()
-		return errors.Join(err, restoreErr, closeErr)
+		if err := enableSystemProxy(proxySettings); err != nil {
+			restoreErr := c.restoreSystemProxy()
+			return errors.Join(fmt.Errorf("设置代理失败: %v", err), restoreErr)
+		}
 	}
 	return nil
 }
@@ -162,7 +182,7 @@ func (c *Interceptor) restoreSystemProxy() error {
 		Hostname: c.Settings.ProxyServerHostname,
 		Port:     strconv.Itoa(c.Settings.ProxyServerPort),
 	}
-	current, err := system.FetchCurProxy(system.ProxySettings{Device: c.Settings.ProxyDevice})
+	current, err := fetchCurrentSystemProxy(system.ProxySettings{Device: c.Settings.ProxyDevice})
 	if err != nil {
 		return fmt.Errorf("读取当前系统代理失败: %v", err)
 	}
@@ -174,9 +194,9 @@ func (c *Interceptor) restoreSystemProxy() error {
 	}
 
 	if c.previousSystemProxy == nil {
-		err = system.DisableProxy(*owned)
+		err = disableSystemProxy(*owned)
 	} else {
-		err = system.EnableProxy(*c.previousSystemProxy)
+		err = enableSystemProxy(*c.previousSystemProxy)
 	}
 	if err != nil {
 		return fmt.Errorf("恢复系统代理失败: %v", err)
@@ -227,5 +247,14 @@ func (c *Interceptor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `<html><head><meta charset="utf-8"><title>wx_channels_download</title><style>@media(prefers-color-scheme:dark){body{background:#3c3c3c;color:#e0e0e0}a{color:#7cb8ff}}</style></head><body><h1>代理服务运行中</h1><p><a href="/cert">点击下载证书</a></p></body></html>`)
 		return
 	}
+	if isLocal && r.URL.Path == "/diagnostics" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		if err := json.NewEncoder(w).Encode(c.Diagnostics.Snapshot()); err != nil {
+			http.Error(w, "failed to encode diagnostics", http.StatusInternalServerError)
+		}
+		return
+	}
+	c.Diagnostics.RecordProxyRequest()
 	c.proxy.ServeHTTP(w, r)
 }

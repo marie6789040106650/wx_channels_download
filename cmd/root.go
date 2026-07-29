@@ -160,7 +160,7 @@ func root_command(cfg *config.Config) {
 	mgr := manager.NewServerManager()
 	interceptor_srv := interceptor.NewInterceptorServer(interceptor_cfg, CertFiles)
 	if official_cfg.Enabled {
-		interceptor_srv.Interceptor.AddPostPlugin(officialaccount.CreateOfficialAccountInterceptorPlugin(official_cfg, interceptor.Assets, cfg.Version))
+		interceptor_srv.Interceptor.AddPostPlugin(officialaccount.CreateOfficialAccountInterceptorPlugin(official_cfg, interceptor.Assets, cfg.Version, interceptor_srv.Interceptor.Diagnostics))
 		interceptor_srv.Interceptor.AddPostPlugin(&proxy.Plugin{
 			Match: "official.weixin.qq.com",
 			Target: &proxy.TargetConfig{
@@ -206,6 +206,10 @@ func root_command(cfg *config.Config) {
 	}
 	l.Close()
 	api_srv := api.NewAPIServer(api_cfg, &logger)
+	api_srv.APIClient.SetWeChatProxyRuntime(
+		interceptor_srv.Addr(),
+		interceptor_srv.Interceptor.Diagnostics,
+	)
 	mgr.RegisterServer(api_srv)
 	interceptor_srv.Interceptor.AddVariable("downloadMaxRunning", api_cfg.MaxRunning)
 	interceptor_srv.Interceptor.AddVariable("downloadDir", api_cfg.DownloadDir)
@@ -242,10 +246,13 @@ func root_command(cfg *config.Config) {
 			color.Red(fmt.Sprintf("当前未设置系统代理,请通过软件将流量转发至 %v", interceptor_srv.Addr()))
 			color.Red("设置成功后再打开视频号页面下载")
 		} else {
-			color.Green("已修改系统代理为代理服务地址")
-			color.Green("请打开需要下载的视频号页面进行下载")
-			has_changed := false
 			expected_addr := interceptor_srv.Addr()
+			color.Green(fmt.Sprintf("已将网络服务代理写为 %s", expected_addr))
+			effective, effectiveErr := system.FetchEffectiveProxy(system.ProxySettings{})
+			effectiveActive := proxyMatchesAddress(effective, expected_addr)
+			reportEffectiveProxy(expected_addr, effective, effectiveErr)
+			fmt.Printf("代理诊断: http://%s/diagnostics\n", expected_addr)
+
 			go func() {
 				ticker := time.NewTicker(10 * time.Second)
 				defer ticker.Stop()
@@ -254,21 +261,13 @@ func root_command(cfg *config.Config) {
 					case <-ctx.Done():
 						return
 					case <-ticker.C:
-						cur, err := system.FetchCurProxy(system.ProxySettings{})
-						if err != nil {
+						cur, err := system.FetchEffectiveProxy(system.ProxySettings{})
+						active := proxyMatchesAddress(cur, expected_addr)
+						if err != nil || active == effectiveActive {
 							continue
 						}
-						if cur == nil {
-							continue
-						}
-						cur_addr := cur.Hostname + ":" + cur.Port
-						changed := cur == nil || cur_addr != expected_addr
-						if changed {
-							if !has_changed {
-								color.Red("\n系统代理已被修改，请重新启动下载器")
-							}
-							has_changed = true
-						}
+						effectiveActive = active
+						reportEffectiveProxy(expected_addr, cur, nil)
 					}
 				}
 			}()
@@ -277,4 +276,25 @@ func root_command(cfg *config.Config) {
 	fmt.Println("\n按 Ctrl+C 退出...")
 	<-ctx.Done()
 	cleanup()
+}
+
+func proxyMatchesAddress(proxy *system.ProxySettings, expected string) bool {
+	return proxy != nil && net.JoinHostPort(proxy.Hostname, proxy.Port) == expected
+}
+
+func reportEffectiveProxy(expected string, effective *system.ProxySettings, err error) {
+	if err != nil {
+		color.Red(fmt.Sprintf("⚠️ 无法读取当前活动网络的代理状态: %v", err))
+		return
+	}
+	if proxyMatchesAddress(effective, expected) {
+		color.Green("当前活动网络已采用下载器代理，请打开目标页面")
+		return
+	}
+	color.Red(fmt.Sprintf("⚠️ 当前活动网络没有采用 %s", expected))
+	color.Red("仅写入 Wi-Fi 代理不足以让微信流量进入下载器；上游代理只负责进入下载器后的出站流量")
+	if host, port, splitErr := net.SplitHostPort(expected); splitErr == nil {
+		color.Red(fmt.Sprintf("Shadowrocket TUN 共存时，请在微信“进入微信”页面右上角齿轮 → 网络代理设置中开启代理：地址 %s，端口 %s，账号和密码留空", host, port))
+	}
+	color.Red(fmt.Sprintf("请保持现有网络工具不变，并用 http://%s/diagnostics 验证微信流量是否进入", expected))
 }

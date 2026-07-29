@@ -118,6 +118,16 @@ func TestAPIClientServesLibraryPageAtRoot(t *testing.T) {
 	if !strings.Contains(body, "/library-assets/library.js") {
 		t.Fatalf("body = %q, want library script", body)
 	}
+	if !strings.Contains(body, `id="account-search-form"`) {
+		t.Fatalf("body = %q, want official account search form", body)
+	}
+	if !strings.Contains(body, `id="open-wechat-button"`) {
+		t.Fatalf("body = %q, want WeChat capture handoff", body)
+	}
+	if !strings.Contains(body, `id="wechat-proxy-assist"`) ||
+		!strings.Contains(body, `id="wechat-proxy-button"`) {
+		t.Fatalf("body = %q, want WeChat proxy connection assistant", body)
+	}
 }
 
 func TestAPIClientServesLibraryAssets(t *testing.T) {
@@ -133,6 +143,9 @@ func TestAPIClientServesLibraryAssets(t *testing.T) {
 	if !strings.Contains(css.Body.String(), ".content-grid") {
 		t.Fatal("library css is missing content grid styles")
 	}
+	if !strings.Contains(css.Body.String(), "[hidden]") {
+		t.Fatal("library css must preserve hidden UI states")
+	}
 
 	js := performStaticAssetRequest(client, http.MethodGet, "/library-assets/library.js", nil)
 	if js.Code != http.StatusOK {
@@ -143,6 +156,15 @@ func TestAPIClientServesLibraryAssets(t *testing.T) {
 	}
 	if !strings.Contains(js.Body.String(), "/api/channels/contact/feed/list") {
 		t.Fatal("library js is missing channels integration")
+	}
+	if !strings.Contains(js.Body.String(), `keyword,`) {
+		t.Fatal("library js is missing server-side official account filtering")
+	}
+	if !strings.Contains(js.Body.String(), "/api/open_wechat") {
+		t.Fatal("library js is missing WeChat capture handoff")
+	}
+	if !strings.Contains(js.Body.String(), "/api/wechat/proxy_assist/status") {
+		t.Fatal("library js is missing WeChat proxy evidence polling")
 	}
 }
 func withTestChannelAssets(t *testing.T, assets map[string]string) {

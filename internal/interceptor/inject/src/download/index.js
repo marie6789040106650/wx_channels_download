@@ -3,12 +3,31 @@
 /**
  * @file 下载管理页面入口
  */
+function handleDownloadPageKeyboardActivation(event, activate) {
+  if (event.key !== " " && event.key !== "Enter") {
+    return;
+  }
+  event.preventDefault();
+  activate();
+}
+
 function DownloadPageActionButton(props) {
+  function activate() {
+    props.onClick();
+  }
+
   return View(
     {
       type: "button",
       class: ["wx-dl-page-action", props.class].filter(Boolean).join(" "),
-      onClick: props.onClick,
+      attributes: {
+        role: "button",
+        tabindex: "0",
+      },
+      onClick: activate,
+      onKeyDown(event) {
+        handleDownloadPageKeyboardActivation(event, activate);
+      },
     },
     [
       Timeless.Icon({ name: props.icon, size: props.iconSize || 16 }),
@@ -32,6 +51,8 @@ function DownloadPageStatusCounts(props) {
               "aria-pressed": computed(active_status_, (status) =>
                 status === item.key ? "true" : "false",
               ),
+              role: "button",
+              tabindex: "0",
             },
             class: computed(active_status_, (status) =>
               [
@@ -45,6 +66,11 @@ function DownloadPageStatusCounts(props) {
             ),
             onClick() {
               vm$.methods.setStatusFilter(item.key);
+            },
+            onKeyDown(event) {
+              handleDownloadPageKeyboardActivation(event, () => {
+                vm$.methods.setStatusFilter(item.key);
+              });
             },
           },
           [
@@ -85,15 +111,122 @@ function DownloadPageStatusActions(props) {
   ]);
 }
 
-function DownloadPageTopBar(props) {
+function DownloadPageTopBar() {
+  function openContentWorkbench() {
+    window.location.assign("/");
+  }
+
+  function openDownloadTasks() {
+    window.location.assign("/download");
+  }
+
+  return View({ type: "header", class: "wx-dl-page-topbar" }, [
+    View(
+      {
+        type: "a",
+        class: "wx-dl-page-brand",
+        attributes: {
+          href: "/",
+          "aria-label": "内容工作台首页",
+          role: "link",
+          tabindex: "0",
+        },
+        onClick: openContentWorkbench,
+        onKeyDown(event) {
+          handleDownloadPageKeyboardActivation(event, openContentWorkbench);
+        },
+      },
+      [
+        View({ class: "wx-dl-page-brand-mark" }, ["微"]),
+        View({ class: "wx-dl-page-brand-copy" }, [
+          View({ type: "strong" }, ["内容工作台"]),
+          View({ type: "small" }, ["本机筛选与下载"]),
+        ]),
+      ],
+    ),
+    View(
+      {
+        type: "nav",
+        class: "wx-dl-page-nav",
+        attributes: {
+          "aria-label": "页面导航",
+        },
+      },
+      [
+        View(
+          {
+            type: "a",
+            class: "wx-dl-page-nav-link",
+            attributes: {
+              href: "/",
+              role: "link",
+              tabindex: "0",
+            },
+            onClick: openContentWorkbench,
+            onKeyDown(event) {
+              handleDownloadPageKeyboardActivation(event, openContentWorkbench);
+            },
+          },
+          ["内容"],
+        ),
+        View(
+          {
+            type: "a",
+            class: "wx-dl-page-nav-link wx-dl-page-nav-active",
+            attributes: {
+              href: "/download",
+              "aria-current": "page",
+              role: "link",
+              tabindex: "0",
+            },
+            onClick: openDownloadTasks,
+            onKeyDown(event) {
+              handleDownloadPageKeyboardActivation(event, openDownloadTasks);
+            },
+          },
+          ["任务"],
+        ),
+      ],
+    ),
+  ]);
+}
+
+function DownloadPageHero() {
+  return View({ type: "section", class: "wx-dl-page-hero" }, [
+    View({ class: "wx-dl-page-hero-copy" }, [
+      View({ type: "p", class: "wx-dl-page-eyebrow" }, [
+        "LOCAL DOWNLOAD QUEUE",
+      ]),
+      View({ type: "h1" }, ["下载任务"]),
+      View({ type: "p", class: "wx-dl-page-description" }, [
+        "查看下载进度，筛选任务并控制队列。内容仍在“内容工作台”中选择，创建后会出现在这里。",
+      ]),
+    ]),
+    View({ class: "wx-dl-page-context-card" }, [
+      View({ class: "wx-dl-page-context-icon" }, [
+        Timeless.Icon({ name: "download", size: 18 }),
+      ]),
+      View({ class: "wx-dl-page-context-copy" }, [
+        View({ type: "strong" }, ["本机下载队列"]),
+        View({ type: "small" }, ["任务和文件仅保存在当前设备"]),
+      ]),
+    ]),
+  ]);
+}
+
+function DownloadPageTaskActions(props) {
   const vm$ = props.store;
   const selected_task_count_ = vm$.state.selected_task_count;
-  return View({ class: "wx-dl-page-topbar" }, [
-    View({ class: "wx-dl-page-brand" }, [
-      View({ class: "wx-dl-page-brand-icon" }, [
-        Timeless.Icon({ name: "history", size: 30 }),
+  return View({ class: "wx-dl-page-task-toolbar" }, [
+    View({ class: "wx-dl-page-task-heading" }, [
+      View({ type: "h2" }, ["任务列表"]),
+      View({ type: "p" }, [
+        computed(selected_task_count_, (count) => {
+          return count > 0
+            ? `已选择 ${count} 个任务，可批量删除`
+            : "可逐项勾选，按住 Shift 连续选择";
+        }),
       ]),
-      View({ class: "wx-dl-page-title" }, ["Downloads"]),
     ]),
     View({ class: "wx-dl-page-actions" }, [
       DownloadPageActionButton({
@@ -129,26 +262,34 @@ function DownloaderPageView(props) {
       },
     },
     [
-      DownloadPageTopBar({ store: vm$ }),
-      View({ class: "wx-dl-page-statusbar" }, [
-        View({ class: "wx-dl-page-statusbar-inner" }, [
-          DownloadPageStatusCounts({ store: vm$ }),
-          DownloadPageStatusActions({ store: vm$ }),
+      DownloadPageTopBar(),
+      View({ type: "main", class: "wx-dl-page-main" }, [
+        DownloadPageHero(),
+        View({ class: "wx-dl-page-statusbar" }, [
+          View({ class: "wx-dl-page-statusbar-copy" }, [
+            View({ type: "h2" }, ["队列概览"]),
+            View({ type: "p" }, ["选择状态可快速筛选当前任务列表"]),
+          ]),
+          View({ class: "wx-dl-page-statusbar-inner" }, [
+            DownloadPageStatusCounts({ store: vm$ }),
+            DownloadPageStatusActions({ store: vm$ }),
+          ]),
         ]),
-      ]),
-      View({ class: "wx-dl-page-main" }, [
-        View({ class: "wx-dl-page-list-wrap" }, [
-          DownloadTaskListView({
-            store: vm$,
-            class: "wx-dl-page-list wx-dl-dark-scroll",
-            padding: "0",
-            itemClass: "wx-dl-page-item",
-            skeletonClass: "wx-dl-page-item",
-            emptyClass: "wx-dl-page-empty",
-            size: 12,
-            paddingBottom: 24,
-            showCheckbox: true,
-          }),
+        View({ type: "section", class: "wx-dl-page-list-panel" }, [
+          DownloadPageTaskActions({ store: vm$ }),
+          View({ class: "wx-dl-page-list-wrap" }, [
+            DownloadTaskListView({
+              store: vm$,
+              class: "wx-dl-page-list wx-dl-dark-scroll",
+              padding: "0",
+              itemClass: "wx-dl-page-item",
+              skeletonClass: "wx-dl-page-item",
+              emptyClass: "wx-dl-page-empty",
+              size: 12,
+              paddingBottom: 24,
+              showCheckbox: true,
+            }),
+          ]),
         ]),
         TaskDeleteConfirmDialog({
           store: vm$,

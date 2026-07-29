@@ -146,9 +146,10 @@ func (c *ChannelsClient) Broadcast(v interface{}) {
 	}
 }
 func (wc *ChannelsClient) Validate() error {
-	// wc.clientsMu.Lock()
-	// defer wc.clientsMu.Unlock()
-	if len(wc.ws_clients) == 0 {
+	wc.ws_mu.RLock()
+	empty := len(wc.ws_clients) == 0
+	wc.ws_mu.RUnlock()
+	if empty {
 		return errors.New("请先初始化客户端 socket 连接")
 	}
 	return nil

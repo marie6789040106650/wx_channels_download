@@ -84,6 +84,10 @@ func fetch_cur_proxy(args ProxySettings) (*ProxySettings, error) {
 	}, nil
 }
 
+func fetch_effective_proxy(args ProxySettings) (*ProxySettings, error) {
+	return fetch_cur_proxy(args)
+}
+
 func get_network_interfaces() (*HardwarePort, error) {
 	return nil, errors.New("not support")
 }

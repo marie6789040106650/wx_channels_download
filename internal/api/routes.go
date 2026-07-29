@@ -51,6 +51,8 @@ func (c *APIClient) SetupRoutes() {
 		c.engine.POST("/api/show_file", c.handleHighlightFileInFolder)
 		c.engine.POST("/api/open_file", c.handleHighlightFileInFolder)
 		c.engine.POST("/api/open_download_dir", c.handleOpenDownloadDir)
+		c.engine.POST("/api/open_wechat", c.handleOpenWeChat)
+		c.engine.GET("/api/wechat/proxy_assist/status", c.handleWeChatProxyStatus)
 	}
 	// 下载任务接口
 	c.engine.GET("/ws/downloader", c.downloader_ws.HandleDownloaderWebsocket)
@@ -118,9 +120,10 @@ func (c *APIClient) handleStatus(ctx *gin.Context) {
 		}
 	}
 	data := gin.H{
-		"version":          c.cfg.Version,
-		"channels":         channels_data,
-		"official_account": officialAccountData,
+		"version":               c.cfg.Version,
+		"channels":              channels_data,
+		"official_account":      officialAccountData,
+		"open_wechat_available": c.openWeChatAvailable(),
 	}
 	ctx.JSON(200, gin.H{
 		"code": 0,

@@ -6,6 +6,7 @@
     source: query.get("source") === "channels" ? "channels" : "mp",
     token: query.get("token") || "",
     accounts: [],
+    accountsTotal: 0,
     channelResults: [],
     selectedSource: null,
     items: [],
@@ -19,17 +20,44 @@
     mpOffset: 0,
     channelMarker: "",
     profileTags: [],
+    mpSearchKeyword: "",
+    mpCaptureTimer: 0,
+    mpCaptureStartedAt: 0,
+    mpCaptureAttempt: 0,
+    mpCaptureGeneration: 0,
+    mpCaptureHadSuccessfulCheck: false,
+    mpCaptureHadFailedCheck: false,
+    mpAccountsRequestID: 0,
+    contentGeneration: 0,
+    openWeChatAvailable: false,
+    wechatProxyAssistTimer: 0,
+    wechatProxyAssistStartedAt: 0,
+    wechatProxyAssistAttempt: 0,
+    wechatProxyAssistGeneration: 0,
+    wechatProxyAssistBaseline: null,
   };
 
   const el = {};
   let toastTimer = 0;
+  const mpCaptureDelays = [2000, 3000, 5000, 8000, 12000, 15000];
+  const mpCaptureTimeout = 5 * 60 * 1000;
+  const wechatProxyAssistDelays = [1000, 1500, 2500, 4000, 6000, 10000];
+  const wechatProxyAssistTimeout = 5 * 60 * 1000;
 
   function bindElements() {
     [
       "refresh-button", "status-dot", "connection-title", "connection-copy",
       "tab-mp", "tab-channels", "mp-source-panel", "channels-source-panel",
-      "account-search", "account-list", "account-empty", "channel-search-form",
-      "channel-search", "channel-list", "channel-empty", "selected-avatar",
+      "account-search-form", "account-search", "account-search-submit",
+      "account-result-summary", "account-list", "account-empty",
+      "mp-search-assist", "mp-search-assist-title", "open-wechat-button",
+      "open-wechat-unavailable", "mp-capture-status",
+      "wechat-proxy-button", "wechat-proxy-assist", "wechat-proxy-close",
+      "wechat-proxy-address", "wechat-proxy-port",
+      "wechat-proxy-copy-address", "wechat-proxy-copy-port",
+      "wechat-proxy-status",
+      "channel-search-form", "channel-search", "channel-list",
+      "channel-empty", "selected-avatar",
       "selected-title", "selected-subtitle", "download-selected", "selected-count",
       "content-search", "tag-filter", "page-size", "select-page",
       "content-summary", "clear-selection", "notice", "content-grid",
@@ -153,9 +181,19 @@
       el["connection-title"].textContent = "本机服务已连接";
       const channels = status.channels && status.channels.available;
       const mp = status.official_account && status.official_account.available;
+      state.openWeChatAvailable = Boolean(status.open_wechat_available);
+      el["open-wechat-button"].hidden = !state.openWeChatAvailable;
+      el["open-wechat-unavailable"].hidden = state.openWeChatAvailable;
+      el["wechat-proxy-button"].hidden = !state.openWeChatAvailable;
+      el["wechat-proxy-button"].textContent =
+        channels || mp ? "微信已连接" : "打开微信并检查连接";
       el["connection-copy"].textContent =
         `公众号${mp ? "已连接" : "等待微信页面"} · 视频号${channels ? "已连接" : "等待微信页面"}`;
     } catch (error) {
+      state.openWeChatAvailable = false;
+      el["open-wechat-button"].hidden = true;
+      el["open-wechat-unavailable"].hidden = false;
+      el["wechat-proxy-button"].hidden = true;
       el["status-dot"].className = "status-dot error";
       el["connection-title"].textContent = "本机服务未连接";
       el["connection-copy"].textContent = "请保持“启动.command”窗口运行";
@@ -163,6 +201,8 @@
   }
 
   function setSource(source, updateURL = true) {
+    stopMPCapturePolling(true);
+    invalidateContentLoad();
     state.source = source;
     state.selectedSource = null;
     state.items = [];
@@ -189,6 +229,30 @@
     renderContent();
   }
 
+  function invalidateContentLoad() {
+    state.contentGeneration += 1;
+    state.loading = false;
+  }
+
+  function resetContentState() {
+    invalidateContentLoad();
+    state.selectedSource = null;
+    state.items = [];
+    state.selected.clear();
+    state.page = 1;
+    state.mpOffset = 0;
+    state.channelMarker = "";
+    state.hasMore = false;
+    state.profileTags = [];
+  }
+
+  function isCurrentContentRequest(generation, source, sourceID) {
+    return generation === state.contentGeneration &&
+      source === state.source &&
+      Boolean(state.selectedSource) &&
+      sourceID === state.selectedSource.id;
+  }
+
   function replaceSelectedAvatar(source) {
     const replacement = makeAvatar(source);
     replacement.id = "selected-avatar";
@@ -196,45 +260,58 @@
     el["selected-avatar"] = replacement;
   }
 
-  async function loadAccounts() {
-    el["account-list"].setAttribute("aria-busy", "true");
-    try {
-      const data = await request(apiQuery("/api/mp/list", {
-        page: 1,
-        page_size: 200,
-        token: state.token,
-      }));
-      state.accounts = Array.isArray(data.list) ? data.list : [];
-      renderAccounts();
-      el["account-empty"].hidden = state.accounts.length > 0;
-
-      const requestedBiz = query.get("biz");
-      const requested = requestedBiz
-        ? state.accounts.find((account) => account.biz === requestedBiz)
-        : null;
-      if (state.source === "mp" && requested) {
-        await selectAccount(requested);
-      }
-    } catch (error) {
-      state.accounts = [];
-      renderAccounts();
-      el["account-empty"].hidden = false;
-      showNotice(`公众号列表载入失败：${friendlyError(error)}`, "error");
-    } finally {
+  function setAccountSearchBusy(busy) {
+    el["account-search"].disabled = busy;
+    el["account-search-submit"].disabled = busy;
+    if (busy) {
+      el["account-list"].setAttribute("aria-busy", "true");
+    } else {
       el["account-list"].removeAttribute("aria-busy");
     }
   }
 
+  async function loadAccounts(keyword = "", reportError = true) {
+    const requestID = ++state.mpAccountsRequestID;
+    setAccountSearchBusy(true);
+    try {
+      const data = await request(apiQuery("/api/mp/list", {
+        page: 1,
+        page_size: 200,
+        keyword,
+        token: state.token,
+      }));
+      if (requestID !== state.mpAccountsRequestID) {
+        return { ok: true, applied: false, accounts: [], total: 0 };
+      }
+      state.accounts = Array.isArray(data.list) ? data.list : [];
+      state.accountsTotal = Number(data.total) || state.accounts.length;
+      renderAccounts();
+      updateMPAccountEmptyState(keyword);
+      updateAccountResultSummary(keyword);
+      return {
+        ok: true,
+        applied: true,
+        accounts: state.accounts,
+        total: state.accountsTotal,
+      };
+    } catch (error) {
+      if (requestID !== state.mpAccountsRequestID) {
+        return { ok: false, applied: false, error };
+      }
+      if (reportError) {
+        showNotice(`公众号列表检查失败：${friendlyError(error)}`, "error");
+      }
+      return { ok: false, applied: true, error };
+    } finally {
+      if (requestID === state.mpAccountsRequestID) {
+        setAccountSearchBusy(false);
+      }
+    }
+  }
+
   function renderAccounts() {
-    const keyword = el["account-search"].value.trim().toLowerCase();
     el["account-list"].replaceChildren();
-    state.accounts
-      .filter((account) => {
-        return !keyword ||
-          String(account.nickname || "").toLowerCase().includes(keyword) ||
-          String(account.biz || "").toLowerCase().includes(keyword);
-      })
-      .forEach((account) => {
+    state.accounts.forEach((account) => {
         const button = document.createElement("button");
         button.type = "button";
         button.className =
@@ -247,7 +324,9 @@
         const title = document.createElement("strong");
         title.textContent = account.nickname || "未命名公众号";
         const subtitle = document.createElement("small");
-        subtitle.textContent = account.is_effective ? "凭证有效" : "需要在微信中重新打开";
+        subtitle.textContent = account.is_effective
+          ? "已捕获 · 可下载"
+          : "已捕获 · 需在微信重开";
         text.append(title, subtitle);
         button.append(avatar, text);
         button.addEventListener("click", () => selectAccount(account));
@@ -255,7 +334,436 @@
       });
   }
 
+  function updateAccountResultSummary(keyword) {
+    if (!keyword) {
+      el["account-result-summary"].textContent =
+        state.accountsTotal > 200
+          ? `共 ${state.accountsTotal} 个，当前显示前 200 个`
+          : `本机已捕获 ${state.accountsTotal} 个公众号`;
+      return;
+    }
+    if (state.accountsTotal === 0) {
+      el["account-result-summary"].textContent = "";
+      return;
+    }
+    el["account-result-summary"].textContent =
+      state.accountsTotal > 200
+        ? `匹配 ${state.accountsTotal} 个，当前显示前 200 个`
+        : `匹配 ${state.accountsTotal} 个公众号`;
+  }
+
+  function uniqueMatchingAccount(accounts, total, keyword) {
+    const normalized = keyword.trim().toLocaleLowerCase();
+    const exact = accounts.filter((account) =>
+      String(account.nickname || "").trim().toLocaleLowerCase() === normalized);
+    if (exact.length === 1) return exact[0];
+    if (total === 1 && accounts.length === 1) return accounts[0];
+    return null;
+  }
+
+  function clearSelectedSourceForMPSearch(keyword) {
+    resetContentState();
+    el["selected-title"].textContent = keyword
+      ? `正在等待捕获“${keyword}”`
+      : "请选择一个公众号";
+    el["selected-subtitle"].textContent =
+      keyword ? "请在微信原生搜索中打开该公众号的一篇文章" : "内容只保存在本机下载列表中";
+    replaceSelectedAvatar({ name: "公", avatar: "" });
+    const url = new URL(window.location.href);
+    url.searchParams.set("source", "mp");
+    url.searchParams.delete("biz");
+    history.replaceState(null, "", url);
+    renderAccounts();
+    renderContent();
+  }
+
+  function updateMPAccountEmptyState(keyword) {
+    const hasAccounts = state.accounts.length > 0;
+    const hasKeyword = Boolean(keyword);
+    el["account-empty"].hidden = hasAccounts || hasKeyword;
+    el["mp-search-assist"].hidden = hasAccounts || !hasKeyword;
+    if (!hasAccounts && hasKeyword) {
+      el["mp-search-assist-title"].textContent = `本机还没有捕获“${keyword}”`;
+      if (!state.mpCaptureStartedAt) {
+        el["mp-capture-status"].textContent =
+          "这里不会用网页结果冒充微信搜索；打开真实公众号文章后才会加入列表。";
+      }
+    }
+  }
+
+  async function searchAccounts(event) {
+    event.preventDefault();
+    stopMPCapturePolling(true);
+    const keyword = el["account-search"].value.trim();
+    state.mpSearchKeyword = keyword;
+    el["mp-search-assist"].hidden = true;
+    el["account-result-summary"].textContent = "正在检查本机已捕获列表…";
+    const result = await loadAccounts(keyword);
+    if (!result.applied || state.source !== "mp") return;
+    if (!result.ok) {
+      el["account-result-summary"].textContent = "检查失败，已保留上次结果";
+      return;
+    }
+    if (keyword && result.total === 0) {
+      clearSelectedSourceForMPSearch(keyword);
+      updateMPAccountEmptyState(keyword);
+      return;
+    }
+    const account = keyword
+      ? uniqueMatchingAccount(result.accounts, result.total, keyword)
+      : null;
+    if (account) {
+      await selectAccount(account);
+    } else if (keyword && result.total > 1) {
+      clearSelectedSourceForMPSearch("");
+      showNotice(`找到 ${result.total} 个匹配公众号，请从左侧选择准确账号。`);
+    }
+  }
+
+  function stopMPCapturePolling(resetStatus = false) {
+    if (state.mpCaptureTimer) {
+      window.clearTimeout(state.mpCaptureTimer);
+    }
+    state.mpCaptureTimer = 0;
+    state.mpCaptureStartedAt = 0;
+    state.mpCaptureAttempt = 0;
+    state.mpCaptureHadSuccessfulCheck = false;
+    state.mpCaptureHadFailedCheck = false;
+    state.mpCaptureGeneration += 1;
+    state.mpAccountsRequestID += 1;
+    if (el["account-search"]) {
+      setAccountSearchBusy(false);
+    }
+    if (resetStatus && el["mp-capture-status"]) {
+      el["mp-capture-status"].textContent = "";
+      el["open-wechat-button"].disabled = false;
+    }
+  }
+
+  function cancelMPCaptureForRefresh() {
+    stopMPCapturePolling(true);
+  }
+
+  function isCurrentMPCapture(keyword, generation) {
+    return Boolean(state.mpCaptureStartedAt) &&
+      state.source === "mp" &&
+      state.mpSearchKeyword === keyword &&
+      state.mpCaptureGeneration === generation;
+  }
+
+  function scheduleMPCapturePoll(keyword, generation) {
+    const index = Math.min(state.mpCaptureAttempt, mpCaptureDelays.length - 1);
+    state.mpCaptureTimer = window.setTimeout(
+      () => pollMPCapture(keyword, generation),
+      mpCaptureDelays[index],
+    );
+  }
+
+  function mpCaptureTimeoutMessage() {
+    return state.mpCaptureHadFailedCheck && !state.mpCaptureHadSuccessfulCheck
+      ? "本机公众号列表检查持续失败。请确认启动窗口仍在运行，再点击“刷新”。"
+      : "等待已结束。请确认打开的是公众号文章页，并且页面上的“下载”入口已经出现。";
+  }
+
+  function proxyTargetTotals(diagnostics) {
+    const targets = diagnostics && diagnostics.targets ? diagnostics.targets : {};
+    return ["channels", "officialAccount"].reduce((totals, key) => {
+      const item = targets[key] || {};
+      totals.requests += Number(item.requests) || 0;
+      totals.htmlResponses += Number(item.htmlResponses) || 0;
+      totals.htmlInjections += Number(item.htmlInjections) || 0;
+      totals.anchorMisses += Number(item.htmlInjectionAnchorMisses) || 0;
+      return totals;
+    }, {
+      requests: 0,
+      htmlResponses: 0,
+      htmlInjections: 0,
+      anchorMisses: 0,
+    });
+  }
+
+  function proxyAssistProgress(current, baseline) {
+    if (current && current.frontend && current.frontend.any) {
+      return {
+        state: "ready",
+        message: "已检测到真实微信页面连接，工作台会自动继续。",
+      };
+    }
+    const currentDiagnostics = current && current.diagnostics;
+    const baselineDiagnostics = baseline && baseline.diagnostics;
+    if (!currentDiagnostics || !baselineDiagnostics) {
+      return {
+        state: "waiting",
+        message: "正在等待微信目标页面流量…",
+      };
+    }
+    if (currentDiagnostics.startedAt !== baselineDiagnostics.startedAt) {
+      return {
+        state: "restarted",
+        message: "下载器代理已重新启动，正在重新建立检查基线…",
+      };
+    }
+    const now = proxyTargetTotals(currentDiagnostics);
+    const before = proxyTargetTotals(baselineDiagnostics);
+    if (now.htmlInjections > before.htmlInjections) {
+      return {
+        state: "ready",
+        message: "已检测到本次真实微信页面注入，工作台会自动继续。",
+      };
+    }
+    if (now.anchorMisses > before.anchorMisses) {
+      return {
+        state: "traffic",
+        message: "微信流量已进入下载器，但当前页面结构未能完成注入。",
+      };
+    }
+    if (now.htmlResponses > before.htmlResponses || now.requests > before.requests) {
+      return {
+        state: "traffic",
+        message: "微信流量已进入下载器，正在等待目标页面完成加载…",
+      };
+    }
+    if ((Number(currentDiagnostics.proxyRequests) || 0) >
+        (Number(baselineDiagnostics.proxyRequests) || 0)) {
+      return {
+        state: "traffic",
+        message: "代理端口收到新流量，但尚未确认来自视频号或公众号页面。",
+      };
+    }
+    return {
+      state: "waiting",
+      message: "尚未观察到本次微信目标页面流量，请按上方步骤设置后打开目标页面。",
+    };
+  }
+
+  function setWeChatProxyStatus(message, status = "waiting") {
+    el["wechat-proxy-status"].textContent = message;
+    el["wechat-proxy-status"].className = `proxy-assist-status ${status}`;
+  }
+
+  function updateWeChatProxyEndpoint(status) {
+    if (!status) return;
+    if (status.address) el["wechat-proxy-address"].textContent = status.address;
+    if (status.port) el["wechat-proxy-port"].textContent = status.port;
+  }
+
+  function stopWeChatProxyAssist(hide = false) {
+    if (state.wechatProxyAssistTimer) {
+      window.clearTimeout(state.wechatProxyAssistTimer);
+    }
+    state.wechatProxyAssistTimer = 0;
+    state.wechatProxyAssistStartedAt = 0;
+    state.wechatProxyAssistAttempt = 0;
+    state.wechatProxyAssistBaseline = null;
+    state.wechatProxyAssistGeneration += 1;
+    if (el["wechat-proxy-button"]) el["wechat-proxy-button"].disabled = false;
+    if (hide && el["wechat-proxy-assist"]) el["wechat-proxy-assist"].hidden = true;
+  }
+
+  function isCurrentWeChatProxyAssist(generation) {
+    return Boolean(state.wechatProxyAssistStartedAt) &&
+      state.wechatProxyAssistGeneration === generation;
+  }
+
+  function finishWeChatProxyAssist(generation, message) {
+    if (!isCurrentWeChatProxyAssist(generation)) return;
+    setWeChatProxyStatus(message, "ready");
+    el["wechat-proxy-button"].textContent = "微信已连接";
+    toast("微信代理连接已确认");
+    state.wechatProxyAssistTimer = window.setTimeout(() => {
+      if (!isCurrentWeChatProxyAssist(generation)) return;
+      stopWeChatProxyAssist(true);
+      checkConnection();
+    }, 1200);
+  }
+
+  function scheduleWeChatProxyAssistPoll(generation) {
+    const index = Math.min(
+      state.wechatProxyAssistAttempt,
+      wechatProxyAssistDelays.length - 1,
+    );
+    state.wechatProxyAssistTimer = window.setTimeout(
+      () => pollWeChatProxyAssist(generation),
+      wechatProxyAssistDelays[index],
+    );
+  }
+
+  async function pollWeChatProxyAssist(generation) {
+    if (!isCurrentWeChatProxyAssist(generation)) return;
+    state.wechatProxyAssistTimer = 0;
+    state.wechatProxyAssistAttempt += 1;
+    try {
+      const status = await request("/api/wechat/proxy_assist/status");
+      if (!isCurrentWeChatProxyAssist(generation)) return;
+      updateWeChatProxyEndpoint(status);
+      if (!state.wechatProxyAssistBaseline) {
+        state.wechatProxyAssistBaseline = status;
+      }
+      const progress = proxyAssistProgress(status, state.wechatProxyAssistBaseline);
+      if (progress.state === "restarted") {
+        state.wechatProxyAssistBaseline = status;
+        setWeChatProxyStatus(progress.message);
+      } else if (progress.state === "ready") {
+        finishWeChatProxyAssist(generation, progress.message);
+        return;
+      } else {
+        setWeChatProxyStatus(progress.message, progress.state);
+      }
+    } catch (error) {
+      if (!isCurrentWeChatProxyAssist(generation)) return;
+      setWeChatProxyStatus("暂时无法读取下载器连接状态，稍后自动重试。", "error");
+    }
+    if (Date.now() - state.wechatProxyAssistStartedAt >= wechatProxyAssistTimeout) {
+      setWeChatProxyStatus(
+        "等待已结束，但尚未观察到微信目标页面流量。请确认地址和端口，并打开视频号页面或公众号文章。",
+        "error",
+      );
+      stopWeChatProxyAssist();
+      return;
+    }
+    scheduleWeChatProxyAssistPoll(generation);
+  }
+
+  async function startWeChatProxyAssist(options = {}) {
+    if (state.wechatProxyAssistStartedAt) {
+      el["wechat-proxy-assist"].hidden = false;
+      return true;
+    }
+    stopWeChatProxyAssist();
+    el["wechat-proxy-assist"].hidden = false;
+    el["wechat-proxy-button"].disabled = true;
+    state.wechatProxyAssistStartedAt = Date.now();
+    const generation = state.wechatProxyAssistGeneration;
+    setWeChatProxyStatus("正在读取本机连接状态…");
+
+    let initialStatus = null;
+    try {
+      initialStatus = await request("/api/wechat/proxy_assist/status");
+      if (!isCurrentWeChatProxyAssist(generation)) return false;
+      updateWeChatProxyEndpoint(initialStatus);
+      state.wechatProxyAssistBaseline = initialStatus;
+      const progress = proxyAssistProgress(initialStatus, initialStatus);
+      if (progress.state === "ready" && !options.alwaysOpen) {
+        finishWeChatProxyAssist(generation, progress.message);
+        return true;
+      }
+    } catch (error) {
+      if (!isCurrentWeChatProxyAssist(generation)) return false;
+      setWeChatProxyStatus("连接状态暂时不可读，仍会尝试打开微信。", "error");
+    }
+
+    try {
+      await request("/api/open_wechat", {
+        method: "POST",
+        body: "{}",
+      });
+    } catch (error) {
+      if (!isCurrentWeChatProxyAssist(generation)) return false;
+      setWeChatProxyStatus(`未能自动打开微信：${friendlyError(error)}`, "error");
+      stopWeChatProxyAssist();
+      return false;
+    }
+    if (!isCurrentWeChatProxyAssist(generation)) return false;
+    const initialProgress = proxyAssistProgress(initialStatus, initialStatus);
+    if (initialProgress.state === "ready") {
+      finishWeChatProxyAssist(generation, initialProgress.message);
+      return true;
+    }
+    setWeChatProxyStatus(
+      "微信已打开。正在等待本次真实目标页面流量；需要时按上方步骤设置一次。",
+    );
+    scheduleWeChatProxyAssistPoll(generation);
+    return true;
+  }
+
+  async function copyWeChatProxyValue(elementID, label) {
+    try {
+      await navigator.clipboard.writeText(el[elementID].textContent.trim());
+      toast(`${label}已复制`);
+    } catch (error) {
+      toast(`${label}未能自动复制，请手动选择`);
+    }
+  }
+
+  async function pollMPCapture(keyword, generation) {
+    if (!isCurrentMPCapture(keyword, generation)) return;
+    state.mpCaptureTimer = 0;
+    state.mpCaptureAttempt += 1;
+    el["mp-capture-status"].textContent =
+      `正在等待微信文章页（第 ${state.mpCaptureAttempt} 次检查）…`;
+    const result = await loadAccounts(keyword, false);
+    if (!isCurrentMPCapture(keyword, generation) || !result.applied) return;
+    if (result.ok) {
+      state.mpCaptureHadSuccessfulCheck = true;
+    } else {
+      state.mpCaptureHadFailedCheck = true;
+      el["mp-capture-status"].textContent =
+        `第 ${state.mpCaptureAttempt} 次检查失败，稍后自动重试…`;
+    }
+    const account = result.ok
+      ? uniqueMatchingAccount(result.accounts, result.total, keyword)
+      : null;
+    if (account) {
+      stopMPCapturePolling();
+      el["open-wechat-button"].disabled = false;
+      el["mp-capture-status"].textContent = `已捕获“${account.nickname || keyword}”，正在载入内容。`;
+      toast("已捕获公众号");
+      await selectAccount(account);
+      return;
+    }
+    if (result.ok && result.total > 1) {
+      stopMPCapturePolling();
+      el["open-wechat-button"].disabled = false;
+      el["mp-capture-status"].textContent =
+        `已捕获 ${result.total} 个匹配公众号，请从左侧选择准确账号。`;
+      return;
+    }
+    if (Date.now() - state.mpCaptureStartedAt >= mpCaptureTimeout) {
+      const message = mpCaptureTimeoutMessage();
+      stopMPCapturePolling();
+      el["open-wechat-button"].disabled = false;
+      el["mp-capture-status"].textContent = message;
+      return;
+    }
+    scheduleMPCapturePoll(keyword, generation);
+  }
+
+  async function openWeChatForAccountSearch() {
+    const keyword = el["account-search"].value.trim();
+    if (!keyword) {
+      toast("请先输入公众号名称");
+      return;
+    }
+    stopMPCapturePolling(true);
+    state.mpSearchKeyword = keyword;
+    clearSelectedSourceForMPSearch(keyword);
+    updateMPAccountEmptyState(keyword);
+    try {
+      await navigator.clipboard.writeText(keyword);
+    } catch (error) {
+      toast("名称未能自动复制，请在微信中手动输入");
+    }
+    el["open-wechat-button"].disabled = true;
+    el["mp-capture-status"].textContent = "正在打开微信，随后会自动检查新捕获的公众号…";
+    const opened = await startWeChatProxyAssist({ alwaysOpen: true });
+    if (!opened) {
+      el["open-wechat-button"].disabled = false;
+      el["mp-capture-status"].textContent = "打开微信失败，请查看连接助手中的提示。";
+      return;
+    }
+    state.mpCaptureStartedAt = Date.now();
+    state.mpCaptureAttempt = 0;
+    state.mpCaptureHadSuccessfulCheck = false;
+    state.mpCaptureHadFailedCheck = false;
+    const generation = state.mpCaptureGeneration;
+    scheduleMPCapturePoll(keyword, generation);
+  }
+
   async function selectAccount(account) {
+    if (!account || !account.biz) return;
+    stopMPCapturePolling();
+    invalidateContentLoad();
+    state.source = "mp";
     state.selectedSource = {
       id: account.biz,
       name: account.nickname || "未命名公众号",
@@ -339,6 +847,9 @@
       showNotice("缺少视频号账号标识，请从微信主页点击“内容工作台”。", "error");
       return;
     }
+    stopMPCapturePolling();
+    invalidateContentLoad();
+    state.source = "channels";
     state.selectedSource = {
       id: contact.username,
       name: contact.nickname || query.get("nickname") || "视频号",
@@ -371,7 +882,7 @@
     replaceSelectedAvatar(state.selectedSource);
   }
 
-  function flattenOfficialMessages(messages) {
+  function flattenOfficialMessages(messages, fallbackAuthor) {
     const flattened = [];
     messages.forEach((message, messageIndex) => {
       const main = message.app_msg_ext_info || {};
@@ -386,7 +897,7 @@
           key: itemKey("mp", url, `${published || 0}-${messageIndex}-${articleIndex}`),
           title: decodeText(article.title) || "无标题文章",
           digest: decodeText(article.digest),
-          author: decodeText(article.author) || state.selectedSource.name,
+          author: decodeText(article.author) || fallbackAuthor,
           cover: proxiedCover(article.cover),
           url,
           createdAt: Number(published || 0),
@@ -403,7 +914,7 @@
     return matches.map((tag) => tag.slice(1));
   }
 
-  function flattenChannelObjects(objects) {
+  function flattenChannelObjects(objects, fallbackAuthor, profileTags) {
     return objects
       .filter((object) => object && object.id)
       .map((object) => {
@@ -416,11 +927,11 @@
           key: itemKey("channels", object.id, object.objectNonceId),
           title: description || "无标题视频",
           digest: description,
-          author: (object.contact && object.contact.nickname) || state.selectedSource.name,
+          author: (object.contact && object.contact.nickname) || fallbackAuthor,
           cover,
           url: object.source_url || "",
           createdAt: Number(object.createtime || 0),
-          tags: unique([...state.profileTags, ...hashtags(description)]),
+          tags: unique([...profileTags, ...hashtags(description)]),
           source: "channels",
           oid: object.id,
           nid: object.objectNonceId || "",
@@ -440,16 +951,23 @@
 
   async function loadMore() {
     if (!state.selectedSource || state.loading || !state.hasMore) return;
+    const generation = state.contentGeneration;
+    const source = state.source;
+    const sourceID = state.selectedSource.id;
+    const fallbackAuthor = state.selectedSource.name;
+    const mpOffset = state.mpOffset;
+    const channelMarker = state.channelMarker;
     state.loading = true;
     el["load-more"].disabled = true;
     el["load-more"].textContent = "正在载入…";
     try {
-      if (state.source === "mp") {
+      if (source === "mp") {
         const data = await request(apiQuery("/api/mp/msg/list", {
-          biz: state.selectedSource.id,
-          offset: state.mpOffset,
+          biz: sourceID,
+          offset: mpOffset,
           token: state.token,
         }));
+        if (!isCurrentContentRequest(generation, source, sourceID)) return;
         let parsed = { list: [] };
         if (data.general_msg_list) {
           parsed = typeof data.general_msg_list === "string"
@@ -457,16 +975,17 @@
             : data.general_msg_list;
         }
         const messages = Array.isArray(parsed.list) ? parsed.list : [];
-        appendUniqueItems(flattenOfficialMessages(messages));
+        appendUniqueItems(flattenOfficialMessages(messages, fallbackAuthor));
         state.mpOffset = Number.isFinite(Number(data.next_offset))
           ? Number(data.next_offset)
-          : state.mpOffset + messages.length;
+          : mpOffset + messages.length;
         state.hasMore = Boolean(Number(data.can_msg_continue)) && messages.length > 0;
       } else {
         const response = await request(apiQuery("/api/channels/contact/feed/list", {
-          username: state.selectedSource.id,
-          next_marker: state.channelMarker,
+          username: sourceID,
+          next_marker: channelMarker,
         }));
+        if (!isCurrentContentRequest(generation, source, sourceID)) return;
         const data = response.data || {};
         const contact = data.contact || {};
         if (contact.nickname) {
@@ -477,24 +996,32 @@
         const topics = Array.isArray(data.usualTopics)
           ? data.usualTopics.map((item) => item.topic)
           : [];
-        state.profileTags = unique([...(data.userTags || []), ...topics]);
+        const profileTags = unique([...(data.userTags || []), ...topics]);
+        state.profileTags = profileTags;
         const objects = Array.isArray(data.object) ? data.object : [];
-        appendUniqueItems(flattenChannelObjects(objects));
+        appendUniqueItems(flattenChannelObjects(
+          objects,
+          state.selectedSource.name || fallbackAuthor,
+          profileTags,
+        ));
         state.channelMarker = data.lastBuffer || "";
         state.hasMore = Boolean(data.continueFlag) && objects.length > 0 && Boolean(state.channelMarker);
       }
+      if (!isCurrentContentRequest(generation, source, sourceID)) return;
       rebuildTagFilter();
       renderContent();
       if (state.items.length === 0) {
         showNotice("当前账号没有返回可下载内容，或微信页面连接已经失效。");
       }
     } catch (error) {
+      if (!isCurrentContentRequest(generation, source, sourceID)) return;
       state.hasMore = false;
       showNotice(
-        `${state.source === "mp" ? "公众号推送" : "视频号作品"}载入失败：${friendlyError(error)}`,
+        `${source === "mp" ? "公众号推送" : "视频号作品"}载入失败：${friendlyError(error)}`,
         "error",
       );
     } finally {
+      if (!isCurrentContentRequest(generation, source, sourceID)) return;
       state.loading = false;
       el["load-more"].disabled = !state.hasMore;
       el["load-more"].textContent = state.hasMore ? "继续载入" : "已载入全部";
@@ -721,17 +1248,19 @@
     if (failed) parts.push(`${failed} 个失败`);
     toast(parts.join("，"));
     if (completed > 0) {
-      showNotice("任务已加入下载队列。可点击右上角“下载任务”查看进度。");
+      showNotice("任务已加入下载队列。可点击右上角“任务”查看进度。");
     }
   }
 
   async function refreshCurrent() {
     await checkConnection();
     if (state.source === "mp") {
+      cancelMPCaptureForRefresh();
       const selectedID = state.selectedSource && state.selectedSource.id;
-      await loadAccounts();
+      const result = await loadAccounts(state.mpSearchKeyword);
+      if (!result.ok || !result.applied) return;
       if (selectedID) {
-        const account = state.accounts.find((item) => item.biz === selectedID);
+        const account = result.accounts.find((item) => item.biz === selectedID);
         if (account) await selectAccount(account);
       }
     } else if (state.selectedSource) {
@@ -747,7 +1276,14 @@
     el["tab-mp"].addEventListener("click", () => setSource("mp"));
     el["tab-channels"].addEventListener("click", () => setSource("channels"));
     el["refresh-button"].addEventListener("click", refreshCurrent);
-    el["account-search"].addEventListener("input", renderAccounts);
+    el["account-search-form"].addEventListener("submit", searchAccounts);
+    el["open-wechat-button"].addEventListener("click", openWeChatForAccountSearch);
+    el["wechat-proxy-button"].addEventListener("click", () => startWeChatProxyAssist());
+    el["wechat-proxy-close"].addEventListener("click", () => stopWeChatProxyAssist(true));
+    el["wechat-proxy-copy-address"].addEventListener("click", () =>
+      copyWeChatProxyValue("wechat-proxy-address", "地址"));
+    el["wechat-proxy-copy-port"].addEventListener("click", () =>
+      copyWeChatProxyValue("wechat-proxy-port", "端口"));
     el["channel-search-form"].addEventListener("submit", searchChannels);
     el["content-search"].addEventListener("input", () => {
       state.contentQuery = el["content-search"].value;
@@ -799,7 +1335,15 @@
     bindEvents();
     state.pageSize = Number(el["page-size"].value) || 24;
     setSource(state.source, false);
-    await Promise.all([checkConnection(), loadAccounts()]);
+    const [, accountResult] = await Promise.all([checkConnection(), loadAccounts("")]);
+
+    if (state.source === "mp" && accountResult.ok && accountResult.applied) {
+      const requestedBiz = query.get("biz");
+      const requested = requestedBiz
+        ? accountResult.accounts.find((account) => account.biz === requestedBiz)
+        : null;
+      if (requested) await selectAccount(requested);
+    }
 
     if (state.source === "channels") {
       const username = query.get("username");

@@ -1,10 +1,58 @@
 package interceptor
 
 import (
+	"errors"
 	"testing"
 
 	"wx_channel/pkg/system"
 )
+
+func TestEnableSystemProxyRestoresAfterPartialEnableFailure(t *testing.T) {
+	originalFetch := fetchCurrentSystemProxy
+	originalEnable := enableSystemProxy
+	originalDisable := disableSystemProxy
+	t.Cleanup(func() {
+		fetchCurrentSystemProxy = originalFetch
+		enableSystemProxy = originalEnable
+		disableSystemProxy = originalDisable
+	})
+
+	var current *system.ProxySettings
+	fetchCurrentSystemProxy = func(system.ProxySettings) (*system.ProxySettings, error) {
+		return current, nil
+	}
+	enableSystemProxy = func(settings system.ProxySettings) error {
+		current = &system.ProxySettings{
+			Device:   settings.Device,
+			Hostname: settings.Hostname,
+			Port:     settings.Port,
+		}
+		return errors.New("HTTPS proxy command failed after HTTP changed")
+	}
+	disableSystemProxy = func(system.ProxySettings) error {
+		current = nil
+		return nil
+	}
+
+	target := &Interceptor{
+		Settings: &InterceptorConfig{
+			ProxySetSystem:      true,
+			ProxyServerHostname: "127.0.0.1",
+			ProxyServerPort:     2023,
+			ProxyDevice:         "Wi-Fi",
+		},
+	}
+	err := target.EnableSystemProxy()
+	if err == nil {
+		t.Fatal("EnableSystemProxy() error = nil, want partial enable failure")
+	}
+	if current != nil {
+		t.Fatalf("system proxy after failed enable = %#v, want restored disabled state", current)
+	}
+	if target.systemProxyConfigured {
+		t.Fatal("systemProxyConfigured = true after successful rollback")
+	}
+}
 
 func TestSameProxyEndpoint(t *testing.T) {
 	owned := &system.ProxySettings{Device: "Wi-Fi", Hostname: "127.0.0.1", Port: "2023"}

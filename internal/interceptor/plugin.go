@@ -61,6 +61,7 @@ func CreateChannelInterceptorPlugins(interceptor *Interceptor, files *ChannelInj
 	plugin1 := &proxy.Plugin{
 		Match: "channels.weixin.qq.com",
 		OnRequest: func(ctx proxy.Context) {
+			interceptor.Diagnostics.RecordTargetRequest(ctx.Req().URL.Hostname())
 			pathname := ctx.Req().URL.Path
 			if mockChannelStaticAsset(ctx, pathname, files) {
 				return
@@ -229,7 +230,9 @@ func CreateChannelInterceptorPlugins(interceptor *Interceptor, files *ChannelInj
 						AppendInlineScript(&injected, "", cfg.InjectExtraScriptAfterJSMain)
 					}
 				}
-				html = strings.Replace(html, "<head>", "<head>\n"+injected.String(), 1)
+				updatedHTML := strings.Replace(html, "<head>", "<head>\n"+injected.String(), 1)
+				interceptor.Diagnostics.RecordHTMLResponse(hostname, updatedHTML != html)
+				html = updatedHTML
 				ctx.SetResponseBody(html)
 				return
 			}
