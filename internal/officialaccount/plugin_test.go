@@ -67,7 +67,7 @@ func TestOfficialAccountInjectsTimelessWeUICSSInline(t *testing.T) {
 	files := newOfficialAccountTestInjectedFiles(t, map[string]string{
 		"lib/timeless/0.28.0/timeless.weui.css": `@layer utilities{.tt-py-1{padding-block:calc(var(--spacing) * 1)}}`,
 	})
-	plugin := CreateOfficialAccountInterceptorPlugin(cfg, files, "test-version")
+	plugin := CreateOfficialAccountInterceptorPlugin(cfg, files, "test-version", interceptor.NewDiagnostics())
 	ctx := &officialAccountPluginContext{
 		req: &proxy.ContextReq{
 			URL: &proxy.ContextURL{
@@ -214,7 +214,7 @@ func TestOfficialAccountMocksSameOriginStaticAssets(t *testing.T) {
 	files := newOfficialAccountTestInjectedFiles(t, map[string]string{
 		"src/components.css": ".wx-components{}",
 	})
-	plugin := CreateOfficialAccountInterceptorPlugin(&OfficialAccountConfig{}, files, "test-version")
+	plugin := CreateOfficialAccountInterceptorPlugin(&OfficialAccountConfig{}, files, "test-version", interceptor.NewDiagnostics())
 	ctx := &officialAccountPluginContext{
 		req: &proxy.ContextReq{
 			URL: &proxy.ContextURL{

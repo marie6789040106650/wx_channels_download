@@ -41,3 +41,10 @@ func DisableProxy(arg ProxySettings) error {
 func FetchCurProxy(arg ProxySettings) (*ProxySettings, error) {
 	return fetch_cur_proxy(arg)
 }
+
+// FetchEffectiveProxy returns the proxy usable for intercepted HTTPS traffic on
+// the currently active network path. On macOS this can differ from the proxy
+// stored on a hardware service while a VPN or packet tunnel is active.
+func FetchEffectiveProxy(arg ProxySettings) (*ProxySettings, error) {
+	return fetch_effective_proxy(arg)
+}

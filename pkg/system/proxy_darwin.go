@@ -74,6 +74,39 @@ func fetch_cur_proxy(args ProxySettings) (*ProxySettings, error) {
 	return nil, nil
 }
 
+func fetch_effective_proxy(args ProxySettings) (*ProxySettings, error) {
+	output, err := exec.Command("scutil", "--proxy").Output()
+	if err != nil {
+		return nil, fmt.Errorf("读取活动系统代理失败，%v", err)
+	}
+	return parse_scutil_proxy(string(output)), nil
+}
+
+func parse_scutil_proxy(output string) *ProxySettings {
+	values := make(map[string]string)
+	depth := 0
+	for _, line := range strings.Split(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if depth == 1 {
+			parts := strings.SplitN(trimmed, ":", 2)
+			if len(parts) == 2 {
+				key := strings.TrimSpace(parts[0])
+				value := strings.TrimSpace(parts[1])
+				switch key {
+				case "HTTPSEnable", "HTTPSProxy", "HTTPSPort":
+					values[key] = value
+				}
+			}
+		}
+		depth += strings.Count(trimmed, "{")
+		depth -= strings.Count(trimmed, "}")
+	}
+	if values["HTTPSEnable"] == "1" && values["HTTPSProxy"] != "" && values["HTTPSPort"] != "" {
+		return &ProxySettings{Device: "active", Hostname: values["HTTPSProxy"], Port: values["HTTPSPort"]}
+	}
+	return nil
+}
+
 type network_proxy_info struct {
 	Enabled bool
 	Server  string

@@ -12,11 +12,12 @@ import (
 
 var cspNonceReg = regexp.MustCompile(`'nonce-([^']+)'`)
 
-func CreateOfficialAccountInterceptorPlugin(cfg *OfficialAccountConfig, files *interceptor.ChannelInjectedFiles, version string) *proxy.Plugin {
+func CreateOfficialAccountInterceptorPlugin(cfg *OfficialAccountConfig, files *interceptor.ChannelInjectedFiles, version string, diagnostics *interceptor.Diagnostics) *proxy.Plugin {
 	assetBaseURL := interceptor.ChannelAssetsSameOriginBaseURL()
 	return &proxy.Plugin{
 		Match: "qq.com",
 		OnRequest: func(ctx proxy.Context) {
+			diagnostics.RecordTargetRequest(ctx.Req().URL.Hostname())
 			if ctx.Req().URL.Hostname() == "mp.weixin.qq.com" && interceptor.MockChannelStaticAsset(ctx, ctx.Req().URL.Path, files) {
 				return
 			}
@@ -70,7 +71,9 @@ func CreateOfficialAccountInterceptorPlugin(cfg *OfficialAccountConfig, files *i
 					/** 在线调试 */
 					interceptor.AppendScriptSrcs(&injected, script_attr, interceptor.ChannelLibAssetURL(assetBaseURL, version, "pagespy.min.js"), interceptor.ChannelSrcAssetURL(assetBaseURL, "pagespy.js"))
 				}
-				html = strings.Replace(html, "</body>", injected.String()+"</body>", 1)
+				updatedHTML := strings.Replace(html, "</body>", injected.String()+"</body>", 1)
+				diagnostics.RecordHTMLResponse(hostname, updatedHTML != html)
+				html = updatedHTML
 				ctx.SetResponseBody(html)
 				return
 			}

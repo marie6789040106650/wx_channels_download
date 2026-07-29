@@ -96,6 +96,10 @@ func fetch_cur_proxy(arg ProxySettings) (*ProxySettings, error) {
 	return nil, fmt.Errorf("读取 Linux 系统代理失败，已依次尝试 %s。%s", linux_proxy_context(), strings.Join(errs, "；"))
 }
 
+func fetch_effective_proxy(arg ProxySettings) (*ProxySettings, error) {
+	return fetch_cur_proxy(arg)
+}
+
 func get_network_interfaces() (*HardwarePort, error) {
 	return nil, errors.New("not support")
 }

@@ -34,20 +34,35 @@ shadowrocket_proxy_ready() {
   "$NC_BIN" -z -w 1 "$SHADOWROCKET_HOST" "$SHADOWROCKET_PORT" >/dev/null 2>&1
 }
 
+wechat_stack_running() {
+  "$PGREP_BIN" -x WeChat >/dev/null 2>&1 ||
+    "$PGREP_BIN" -x Weixin >/dev/null 2>&1 ||
+    "$PGREP_BIN" -x WeChatAppEx >/dev/null 2>&1 ||
+    "$PGREP_BIN" -x WeChatHelper >/dev/null 2>&1 ||
+    "$PGREP_BIN" -f '/Applications/(WeChat|Weixin)\.app/Contents/' >/dev/null 2>&1
+}
+
 if shadowrocket_running; then
   printf '检测到 Shadowrocket 正在运行。\n'
   if shadowrocket_proxy_ready; then
     UPSTREAM_PROXY="http://${SHADOWROCKET_HOST}:${SHADOWROCKET_PORT}"
-    printf '已自动启用共存模式，网络将继续通过 Shadowrocket。\n\n'
+    printf '已配置 Shadowrocket 作为下载器的上游出口。\n'
+    printf '注意：上游出口不会自动把微信流量导入下载器；程序启动后会检查活动代理并显示诊断地址。\n\n'
+    printf '如果微信没有采用下载器代理，请在“进入微信”页面右上角齿轮 → 网络代理设置中开启代理：\n'
+    printf '地址 127.0.0.1，端口 2023，账号和密码留空。不要修改 Shadowrocket。\n\n'
+    if wechat_stack_running; then
+      printf '检测到微信及其连接可能已在运行。\n'
+      printf '完全退出并重开微信只能清除旧连接，不能替代流量导入；请以程序的分层诊断为准。\n\n'
+    fi
   else
     printf '未检测到 Shadowrocket 本地代理入口，将使用系统当前网络继续启动。\n'
     printf '本程序不会关闭或修改 Shadowrocket。\n\n'
   fi
 fi
 
-(sleep "$OPEN_DELAY"; "$OPEN_BIN" "http://127.0.0.1:2022") >/dev/null 2>&1 &
+(sleep "$OPEN_DELAY"; "$OPEN_BIN" "http://127.0.0.1:2022/library") >/dev/null 2>&1 &
 
-printf '程序启动后会自动打开管理页面，可下载视频号内容和公众号文章。\n'
+printf '程序启动后会自动打开“内容工作台”，可筛选公众号文章和视频号作品。\n'
 printf '保持此窗口打开；使用结束后按 Control+C 安全退出。\n\n'
 
 cd "$PACKAGE_DIR"

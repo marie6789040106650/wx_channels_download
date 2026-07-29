@@ -7,8 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"os"
+	"regexp"
 	// "sort"
 	"strconv"
 	"strings"
@@ -30,15 +30,17 @@ import (
 )
 
 type APIClient struct {
-	downloader    *downloadpkg.Downloader
-	official      *officialaccount.OfficialAccountClient
-	channels      *channels.ChannelsClient
-	downloader_ws *downloaderclient.DownloaderClient
-	filehelper    *FileHelperHandler
-	formatter     *util.FilenameProcessor
-	cfg           *APIConfig
-	engine        *gin.Engine
-	logger        *zerolog.Logger
+	downloader             *downloadpkg.Downloader
+	official               *officialaccount.OfficialAccountClient
+	channels               *channels.ChannelsClient
+	downloader_ws          *downloaderclient.DownloaderClient
+	filehelper             *FileHelperHandler
+	formatter              *util.FilenameProcessor
+	cfg                    *APIConfig
+	engine                 *gin.Engine
+	logger                 *zerolog.Logger
+	wechatProxyEndpoint    string
+	wechatProxyDiagnostics *interceptor.Diagnostics
 }
 
 func NewAPIClient(cfg *APIConfig, parent_logger *zerolog.Logger) *APIClient {
@@ -99,6 +101,17 @@ func NewAPIClient(cfg *APIConfig, parent_logger *zerolog.Logger) *APIClient {
 
 	client.SetupRoutes()
 	return client
+}
+
+// SetWeChatProxyRuntime exposes only the local listener address and privacy-safe
+// stage counters to the content workbench. It never changes WeChat, system, or
+// Shadowrocket proxy settings.
+func (c *APIClient) SetWeChatProxyRuntime(endpoint string, diagnostics *interceptor.Diagnostics) {
+	if c == nil {
+		return
+	}
+	c.wechatProxyEndpoint = endpoint
+	c.wechatProxyDiagnostics = diagnostics
 }
 
 type APIClientWSMessage struct {

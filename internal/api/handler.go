@@ -805,17 +805,7 @@ func downloadTaskStatusFilter(status string) *downloadpkg.TaskFilter {
 }
 
 func downloadTaskPauseAllFilter(status string) *downloadpkg.TaskFilter {
-	filter := downloadTaskStatusFilter(status)
-	if filter != nil {
-		return filter
-	}
-	return &downloadpkg.TaskFilter{
-		Statuses: []base.Status{
-			base.DownloadStatusReady,
-			base.DownloadStatusRunning,
-			base.DownloadStatusWait,
-		},
-	}
+	return downloadTaskStatusFilter(status)
 }
 
 func countDownloadTaskStatuses(tasks []*downloadpkg.Task) map[string]int {
@@ -1254,11 +1244,27 @@ func (c *APIClient) handleClearTasks(ctx *gin.Context) {
 }
 
 func (c *APIClient) handleIndex(ctx *gin.Context) {
-	c.handleDownloadPage(ctx)
+	c.handleLibraryPage(ctx)
 }
 
 func (c *APIClient) handleDownloadPage(ctx *gin.Context) {
 	c.renderInjectedRootHTML(ctx, "index.html")
+}
+
+func (c *APIClient) handleLibraryPage(ctx *gin.Context) {
+	ctx.Header("Content-Type", "text/html; charset=utf-8")
+	ctx.Header("Cache-Control", "no-cache")
+	ctx.Data(http.StatusOK, "text/html; charset=utf-8", files.HTMLLibrary)
+}
+
+func (c *APIClient) handleLibraryCSS(ctx *gin.Context) {
+	ctx.Header("Cache-Control", "no-cache")
+	ctx.Data(http.StatusOK, "text/css; charset=utf-8", files.CSSLibrary)
+}
+
+func (c *APIClient) handleLibraryJS(ctx *gin.Context) {
+	ctx.Header("Cache-Control", "no-cache")
+	ctx.Data(http.StatusOK, "application/javascript; charset=utf-8", files.JSLibrary)
 }
 
 func (c *APIClient) handleChannelsPage(ctx *gin.Context) {

@@ -1,6 +1,7 @@
 package interceptor
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -33,7 +34,17 @@ func (s *InterceptorServer) Start() error {
 	if err := s.Interceptor.Start(); err != nil {
 		return fmt.Errorf("failed to start interceptor: %v", err)
 	}
-	return s.HTTPServer.Start()
+	if err := s.HTTPServer.Start(); err != nil {
+		return errors.Join(fmt.Errorf("failed to start proxy listener: %v", err), s.Interceptor.Stop())
+	}
+	if err := s.Interceptor.EnableSystemProxy(); err != nil {
+		return errors.Join(
+			fmt.Errorf("failed to enable system proxy: %v", err),
+			s.HTTPServer.Stop(),
+			s.Interceptor.Stop(),
+		)
+	}
+	return nil
 }
 
 func (s *InterceptorServer) Stop() error {

@@ -99,13 +99,9 @@ func TestAPIClientServesDownloadPageTemplate(t *testing.T) {
 	}
 }
 
-func TestAPIClientServesDownloadPageAtRoot(t *testing.T) {
-	withTestChannelAssets(t, map[string]string{
-		"index.html": `<!doctype html><script>window.__wx_channels_config__ = __WX_DOWNLOAD_CONFIG_JSON__;</script>`,
-	})
+func TestAPIClientServesLibraryPageAtRoot(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	client := &APIClient{
-		cfg:    &APIConfig{Protocol: "http", Hostname: "127.0.0.1", Port: 2022},
 		engine: gin.New(),
 	}
 	client.engine.GET("/", client.handleIndex)
@@ -116,11 +112,63 @@ func TestAPIClientServesDownloadPageAtRoot(t *testing.T) {
 		t.Fatalf("status = %d, want %d", resp.Code, http.StatusOK)
 	}
 	body := resp.Body.String()
-	if !strings.Contains(body, `"Hostname":"127.0.0.1"`) {
-		t.Fatalf("body = %q, want rendered API config", body)
+	if !strings.Contains(body, "内容工作台") {
+		t.Fatalf("body = %q, want library page", body)
 	}
-	if strings.Contains(body, "__WX_DOWNLOAD_CONFIG_JSON__") {
-		t.Fatalf("body = %q, want config placeholder replaced", body)
+	if !strings.Contains(body, "/library-assets/library.js") {
+		t.Fatalf("body = %q, want library script", body)
+	}
+	if !strings.Contains(body, `id="account-search-form"`) {
+		t.Fatalf("body = %q, want official account search form", body)
+	}
+	if !strings.Contains(body, `id="open-wechat-button"`) {
+		t.Fatalf("body = %q, want WeChat capture handoff", body)
+	}
+	if !strings.Contains(body, `id="wechat-proxy-assist"`) ||
+		!strings.Contains(body, `id="wechat-proxy-button"`) ||
+		!strings.Contains(body, `id="wechat-proxy-configure"`) {
+		t.Fatalf("body = %q, want WeChat proxy connection assistant", body)
+	}
+}
+
+func TestAPIClientServesLibraryAssets(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	client := &APIClient{engine: gin.New()}
+	client.engine.GET("/library-assets/library.css", client.handleLibraryCSS)
+	client.engine.GET("/library-assets/library.js", client.handleLibraryJS)
+
+	css := performStaticAssetRequest(client, http.MethodGet, "/library-assets/library.css", nil)
+	if css.Code != http.StatusOK {
+		t.Fatalf("css status = %d, want %d", css.Code, http.StatusOK)
+	}
+	if !strings.Contains(css.Body.String(), ".content-grid") {
+		t.Fatal("library css is missing content grid styles")
+	}
+	if !strings.Contains(css.Body.String(), "[hidden]") {
+		t.Fatal("library css must preserve hidden UI states")
+	}
+
+	js := performStaticAssetRequest(client, http.MethodGet, "/library-assets/library.js", nil)
+	if js.Code != http.StatusOK {
+		t.Fatalf("js status = %d, want %d", js.Code, http.StatusOK)
+	}
+	if !strings.Contains(js.Body.String(), "/api/mp/msg/list") {
+		t.Fatal("library js is missing official account integration")
+	}
+	if !strings.Contains(js.Body.String(), "/api/channels/contact/feed/list") {
+		t.Fatal("library js is missing channels integration")
+	}
+	if !strings.Contains(js.Body.String(), `keyword,`) {
+		t.Fatal("library js is missing server-side official account filtering")
+	}
+	if !strings.Contains(js.Body.String(), "/api/open_wechat") {
+		t.Fatal("library js is missing WeChat capture handoff")
+	}
+	if !strings.Contains(js.Body.String(), "/api/wechat/proxy_assist/status") {
+		t.Fatal("library js is missing WeChat proxy evidence polling")
+	}
+	if !strings.Contains(js.Body.String(), "/api/wechat/proxy_assist/configure") {
+		t.Fatal("library js is missing explicit WeChat proxy configuration")
 	}
 }
 func withTestChannelAssets(t *testing.T, assets map[string]string) {
